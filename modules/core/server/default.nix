@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# SERVER SERVICES — Nextcloud, Radicale, the *arr suite + qBittorrent, Forgejo (+ GitHub mirrors),
+# SERVER SERVICES — Nextcloud (files, calendars, tasks), the *arr suite + qBittorrent, Forgejo (+ GitHub mirrors),
 # slskd (Soulseek), Kiwix and Jellyfin, disk health alerts (smartd -> phone push),
 # plus remote access (Cloudflare Tunnel, Tailscale, headless Sunshine) and a bandwidth
 # limit that keeps qBittorrent and slskd from slowing down everyone else (bandwidth.nix)
@@ -9,7 +9,6 @@
 #
 # Reachable on the local network at:
 #   Nextcloud    http://<lanIp>/        (port 80; use https://cloud.<domain> once the tunnel is up)
-#   Radicale     http://<lanIp>:5232/   (login required)
 #   slskd        http://<lanIp>:5030/
 #   Kiwix        http://<lanIp>:8080/
 #   Jellyfin     http://<lanIp>:8096/   (from outside: over Tailscale, see STEP 10)
@@ -31,7 +30,7 @@
 #
 # ONE-TIME SETUP — do this on the server BEFORE the first rebuild. The steps that
 # belong to a single service live at the top of that service's file:
-#   STEP 4 kiwix.nix | 5 nextcloud.nix | 6 radicale.nix | 7, 8, 12 remote-access.nix
+#   STEP 4 kiwix.nix | 5, 6 nextcloud.nix | 7, 8, 12 remote-access.nix
 #   STEP 9, 13 forgejo.nix | 10 jellyfin.nix | 11 disk-health.nix | 14, 15 music-pipeline.nix
 #   STEP 16 soularr.nix
 #
@@ -62,7 +61,6 @@ let
 in {
   imports = [
     ./nextcloud.nix
-    ./radicale.nix
     ./slskd.nix
     ./kiwix.nix
     ./jellyfin.nix
