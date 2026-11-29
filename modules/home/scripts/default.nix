@@ -33,6 +33,8 @@ in {
     "my-driveusb-symlink"
     "my-hyprlock-pin"
     "my-ipod"
+    "my-ipod-weekly"
+    "my-music-fix"
   ] ++ lib.optionals isHighPower [
     "my-vm"
   ]);

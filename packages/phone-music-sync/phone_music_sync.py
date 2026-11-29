@@ -4,11 +4,24 @@
 Picks whole albums, the most listened-to ones (Last.fm play counts) plus the most
 recently added ones, until the size budget is full, then mirrors them into a second
 folder with the SAME layout as the library (Artist/Year - Album/NN - Title.flac).
-Files are hard links, so the copy costs no extra disk space. Syncthing sends that
-folder to the phone as send-only, so albums that drop out of the set are removed
-from the phone as well. The real library (and Lidarr) is never touched.
+Files are hard links, so the copy costs no extra disk space. Syncthing shares that
+folder with the phone, so albums that drop out of the set are removed from the phone too.
+
+Two-way for edits only: when a track is changed on the phone (new tags, lyrics, cover),
+Syncthing writes the new version into the phone folder as a separate file; this script
+notices, keeps the old library file as a backup, and makes the phone's version the library
+file (see pull_phone_edits). Deleting or adding files on the phone changes nothing in the
+library; the next run puts the phone folder back to the selection.
+
+Phones usually treat Artist/ and artist/ as the same folder, so a case-only rename in the
+library would show up there as a sync conflict. The phone folder therefore keeps whatever
+spelling it already has (see CaseMap); a renamed album only changes spelling on the phone
+once it has dropped out of the selection and come back.
 """
 import argparse
+import datetime
+import fcntl
+import filecmp
 import json
 import os
 import re
@@ -185,6 +198,171 @@ def choose(albums, plays, current, budget, top_share, sticky):
     return chosen, used, why
 
 
+def ci_key(text):
+    """What a case-insensitive file system (a phone's) would call the same name."""
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+class CaseMap:
+    """Spells a path the way `root` already spells it, so a case-only change in the
+    library doesn't create 'Artist' next to 'artist' on a phone that can't tell them apart."""
+
+    def __init__(self, root):
+        self.root = root
+        self.cache = {}
+
+    def _names(self, directory):
+        if directory not in self.cache:
+            try:
+                self.cache[directory] = {ci_key(n): n for n in sorted(os.listdir(directory), reverse=True)}
+            except OSError:
+                self.cache[directory] = {}
+        return self.cache[directory]
+
+    def spell(self, rel):
+        cur, out = self.root, []
+        for part in rel.split(os.sep):
+            name = self._names(cur).get(ci_key(part), part)
+            out.append(name)
+            cur = os.path.join(cur, name)
+        return os.sep.join(out)
+
+
+def find_ci(root, rel):
+    """The real path of `rel` under `root`, ignoring case. None if it isn't there."""
+    path = os.path.join(root, rel)
+    if os.path.exists(path):
+        return path
+    cur = root
+    for part in rel.split(os.sep):
+        try:
+            names = {ci_key(n): n for n in os.listdir(cur)}
+        except OSError:
+            return None
+        name = names.get(ci_key(part))
+        if name is None:
+            return None
+        cur = os.path.join(cur, name)
+    return cur
+
+
+def readable_audio(path):
+    """True when the file is a real, parseable audio file (guards the library against a
+    half-synced or corrupt file coming back from the phone)."""
+    try:
+        if os.path.getsize(path) == 0:
+            return False
+        try:
+            import mutagen
+        except ImportError:
+            return True
+        return mutagen.File(path) is not None
+    except Exception:
+        return False
+
+
+def pull_phone_edits(src_root, out_root, backup_root, dry):
+    """Carry edits made on the phone back into the library.
+
+    Files in the phone folder are normally hard links to the library file. When Syncthing
+    receives a changed track from the phone it writes it as a NEW file, so the link is gone
+    and the two differ. If the phone's copy is the newer one, and is a readable audio file,
+    it replaces the library file (the old library file is kept in backup_root for 30 days)
+    and the phone path is linked to it again. If the library file is the newer one (Lidarr
+    upgraded it, the hook added lyrics, ...) nothing is pulled and the normal run restores
+    the link. Never deletes anything from the library.
+    """
+    pulled = same = failed = 0
+    stamp = datetime.date.today().isoformat()
+    for dirpath, dirs, files in os.walk(out_root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for f in files:
+            ext = os.path.splitext(f)[1].lower()
+            if f.startswith(".") or ".sync-conflict-" in f or ext not in AUDIO:
+                continue
+            dst = os.path.join(dirpath, f)                  # the phone folder's copy
+            rel = os.path.relpath(dst, out_root)
+            src = find_ci(src_root, rel)                    # the library file
+            if src is None:
+                continue
+            try:
+                ps, ss = os.stat(dst), os.stat(src)
+            except OSError:
+                continue
+            if (ps.st_dev, ps.st_ino) == (ss.st_dev, ss.st_ino):
+                continue                                    # still the very same file
+            if ps.st_size == ss.st_size and int(ps.st_mtime) == int(ss.st_mtime):
+                continue                                    # an earlier fallback copy
+            if ps.st_mtime <= ss.st_mtime + 1:
+                continue                                    # library is newer: library wins
+            try:
+                if filecmp.cmp(src, dst, shallow=False):    # same bytes, just a newer time
+                    same += 1
+                    if not dry:
+                        relink(src, dst)
+                    continue
+                if not readable_audio(dst):
+                    log(f"  phone copy of {rel} isn't a readable audio file, ignored")
+                    continue
+                log(f"  phone edit {'would be pulled' if dry else 'pulled'}: {rel}")
+                if dry:
+                    pulled += 1
+                    continue
+                keep = os.path.join(backup_root, stamp, os.path.relpath(src, src_root))
+                os.makedirs(os.path.dirname(keep), exist_ok=True)
+                shutil.copy2(src, keep)                     # the library's old version
+                os.chmod(dst, 0o664)
+                tmp = os.path.join(os.path.dirname(src), "." + os.path.basename(src) + ".phone-edit")
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+                os.link(dst, tmp)                           # second name for the phone's file
+                os.replace(tmp, src)                        # the library now IS the phone's file
+                pulled += 1
+            except OSError as e:
+                failed += 1
+                if failed <= 5:
+                    log(f"  could not pull {rel}: {e}")
+    if not dry:
+        prune_backups(backup_root, 30)
+    return pulled, same, failed
+
+
+def relink(src, dst):
+    tmp = dst + ".link-tmp"
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.link(src, tmp)
+    os.replace(tmp, dst)
+
+
+def prune_backups(root, keep_days):
+    try:
+        days = os.listdir(root)
+    except OSError:
+        return
+    cutoff = datetime.date.today() - datetime.timedelta(days=keep_days)
+    for d in days:
+        try:
+            if datetime.date.fromisoformat(d) < cutoff:
+                shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        except ValueError:
+            continue
+
+
+def take_lock(path, wait):
+    """One run at a time (the hourly sync and the 10-minute pull share this)."""
+    if not path:
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDONLY | os.O_CREAT, 0o664)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    return fd
+
+
 def mirror(albums, artist_files, chosen, src_root, out_root, dry):
     wanted = set()
     for k in chosen:
@@ -192,9 +370,22 @@ def mirror(albums, artist_files, chosen, src_root, out_root, dry):
     for artist in {k[0] for k in chosen}:
         wanted.update(rel for rel, _ in artist_files.get(artist, []))
 
-    linked = copied = removed = failed = 0
+    # Spell every path the way the phone folder already does, and never put two names that
+    # differ only in case into one folder (a phone can't hold both)
+    cm = CaseMap(out_root)
+    plan, seen = {}, {}
     for rel in sorted(wanted):
-        src, dst = os.path.join(src_root, rel), os.path.join(out_root, rel)
+        spelled = cm.spell(rel)
+        if ci_key(spelled) in seen:
+            log(f"  skipped {rel}: only differs in case from {seen[ci_key(spelled)]}")
+            continue
+        seen[ci_key(spelled)] = rel
+        plan[spelled] = rel
+    wanted = set(plan)
+
+    linked = copied = removed = failed = 0
+    for dst_rel, rel in sorted(plan.items()):
+        src, dst = os.path.join(src_root, rel), os.path.join(out_root, dst_rel)
         try:
             ss = os.stat(src)
         except FileNotFoundError:
@@ -224,7 +415,7 @@ def mirror(albums, artist_files, chosen, src_root, out_root, dry):
             # one bad folder (wrong owner, say) must not stop the rest of the sync
             failed += 1
             if failed <= 5:
-                log(f"  could not write {rel}: {e}")
+                log(f"  could not write {dst_rel}: {e}")
             continue
 
     if os.path.isdir(out_root):
@@ -251,6 +442,8 @@ def mirror(albums, artist_files, chosen, src_root, out_root, dry):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
+    ap.add_argument("--pull-only", action="store_true",
+                    help="only carry edits made on the phone back into the library (no Last.fm, no re-selection)")
     args = ap.parse_args()
     load_env()
 
@@ -259,6 +452,25 @@ def main():
     budget = float(os.environ.get("PHONE_SYNC_BUDGET_GB", "100")) * GIB
     top_share = float(os.environ.get("PHONE_SYNC_TOP_SHARE", "0.6"))
     sticky = float(os.environ.get("PHONE_SYNC_STICKY", "1.25"))
+
+    lock_path = os.environ.get("PHONE_SYNC_LOCK") if not args.dry_run else None
+    backup_root = os.environ.get("PHONE_SYNC_BACKUPS", "/var/lib/phone-music-sync/replaced")
+    lock = take_lock(lock_path, wait=not args.pull_only)
+    if lock is False:
+        log("Another run is in progress; nothing to do.")
+        return 0
+
+    if not os.path.isdir(music) or not os.listdir(music):
+        log("The library folder is empty or missing (drive not mounted?). Leaving the phone folder alone.")
+        return 1
+    # Edits from the phone first, so a re-selection can never overwrite them
+    pulled, same, pfailed = pull_phone_edits(music, out_root, backup_root, args.dry_run)
+    if pulled or same or pfailed:
+        log(f"Phone edits: {pulled} {'would be ' if args.dry_run else ''}pulled into the library"
+            f"{f', {same} identical copies re-linked' if same else ''}"
+            f"{f', {pfailed} failed' if pfailed else ''}.")
+    if args.pull_only:
+        return 1 if pfailed else 0
 
     albums, artist_files = scan_library(music)
     if not albums:

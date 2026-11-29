@@ -74,7 +74,8 @@ window#waybar.solo {
 }
 
 #idle_inhibitor {
-    margin-right: 3px;
+    margin-right: 5px;
+    font-size:     12px;
 }
 
 #image {

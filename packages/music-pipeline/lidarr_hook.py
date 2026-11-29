@@ -30,6 +30,19 @@ AlbumDownload  Queue a job and return straight away, so Lidarr's import queue
                     folder with a Unicode dash is renamed to the keyboard "-". Then
                     tell Lidarr to rescan. This step runs for MP3 imports too; the
                     steps below it are FLAC-only
+                 1a. two files for one track number whose names differ only in capitalisation
+                    (the same song, imported twice): the older one is moved to the
+                    duplicates/ folder in the state directory. A phone can't hold both names,
+                    which is what caused sync conflicts. Same track number but a genuinely
+                    different name is only reported (needs_attention.tsv, kind dup_track)
+                 1c. fix the album's tags from MusicBrainz (mb_autotag.py): a clear match is
+                    applied, a close call goes to the local AI to choose between the candidates,
+                    anything still unclear goes on the music-fix list. Changes are undoable
+                 1b. fill in a missing ALBUMARTIST tag (every format, MP3 included):
+                    the artist Lidarr filed the album under, spelled the way the rest of
+                    that artist's folder spells it. Soulseek files often come without one
+                    and Lidarr's own tagging is switched off (STEP 14b), so players that
+                    group by album artist would split or lose the album
                  2. adopt the library's spelling of ARTIST/ALBUMARTIST tags, so
                     Lidarr's "twenty one pilots" tag doesn't split the artist
                  3. lyrics: LRCLIB then NetEase (lyrics_fetcher.py)
@@ -42,6 +55,13 @@ Run by hand
                                                dash-split folders, rename Unicode-dash ones
     lidarr_hook.py --sweep ROOT [--dry-run]    fill lyrics/ReplayGain/images gaps in
                                                a library that already exists
+    lidarr_hook.py --fix-duplicates ROOT [--apply]
+                                               find (and with --apply, quarantine) tracks
+                                               whose names differ only in capitalisation
+    lidarr_hook.py --fix-albumartist ROOT [--dry-run]
+                                               fill every missing album artist tag in the
+                                               library (all audio formats), one artist
+                                               folder at a time
     lidarr_hook.py --check-fake PATH...        report suspicious FLACs; never deletes
 
 Tracks that still need a human (lyrics only unsynced, or not found) are listed
@@ -51,7 +71,7 @@ Environment (all optional)
     MUSIC_PIPELINE_STATE   state/log/queue dir          (default ~/.music_pipeline/lidarr)
     LIDARR_CONFIG_XML      Lidarr's config.xml          (default: found next to its data dir)
     LIDARR_URL / LIDARR_API_KEY   override what config.xml says
-    LIDARR_HOOK_SKIP       comma list of: lyrics,replaygain,images,tags,fakecheck
+    LIDARR_HOOK_SKIP       comma list of: lyrics,replaygain,images,tags,fakecheck,albumartist,dedupe,mbtag
     LIDARR_HOOK_FAKE_ACTION  delete (default) or report: what to do with fake FLACs
 """
 
@@ -79,6 +99,7 @@ FAILED = STATE / "failed"
 LOCK = STATE / "worker.lock"
 LOGFILE = STATE / "hook.log"
 ATTENTION = STATE / "needs_attention.tsv"
+QUARANTINE = STATE / "duplicates"   # case-variant duplicate tracks are moved here, never deleted
 NOT_FOUND = STATE / "lyrics_not_found.json"
 FAKE_COUNT = STATE / "fake_flac_count.json"
 FAKE_MAX_DELETES = 2   # after this many deletions of one album, only report (stops endless loops)
@@ -359,6 +380,150 @@ def adopt_spelling(tracks, artist_root):
         log(f"  adopted the library's capitalisation of artist tags on {changed} tag(s)")
 
 
+def _leading_int(text, default=0):
+    m = re.match(r"\s*(\d+)", text or "")
+    return int(m.group(1)) if m else default
+
+
+def dedupe_album(album_dir, preferred=(), apply=True):
+    """Find tracks that share a disc+track number AND a name that differs only in case.
+    Keeps one (a file in `preferred`, i.e. what Lidarr just imported, else the newest) and
+    moves the rest to QUARANTINE. Same number but a different name: reported, not touched.
+    Returns the list of (kept, moved_or_would_move) pairs."""
+    album_dir = Path(album_dir)
+    preferred = {str(p) for p in preferred}
+    slots = defaultdict(list)
+    for p in sorted(album_dir.rglob("*")):
+        if p.suffix.lower() not in AUDIO_EXT or not p.is_file():
+            continue
+        audio = _open_easy(p)
+        if audio is None:
+            continue
+        num = _leading_int(_first(audio, "tracknumber"), _leading_int(p.stem))
+        if num:
+            slots[(_leading_int(_first(audio, "discnumber"), 1) or 1, num)].append(p)
+    pairs = []
+    for (disc, num), files in slots.items():
+        if len(files) < 2:
+            continue
+        same_name = defaultdict(list)
+        for p in files:
+            same_name[(str(p.parent), fold(p.stem), p.suffix.lower())].append(p)
+        for group in same_name.values():
+            if len(group) < 2:
+                continue
+            keep = sorted(group, key=lambda p: (str(p) in preferred, p.stat().st_mtime), reverse=True)[0]
+            for other in group:
+                if other == keep:
+                    continue
+                pairs.append((keep, other))
+                if apply:
+                    dest = QUARANTINE / time.strftime("%Y-%m-%d") / str(other).lstrip("/")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(other), str(dest))
+                    log(f"  duplicate track: kept '{keep.name}', moved '{other.name}' to {dest.parent}")
+        left = [p for p in files if p.exists()]
+        if len(left) > 1 and apply:
+            names = " | ".join(p.name for p in left)
+            log(f"  disc {disc} track {num} has {len(left)} different files: {names}")
+            ATTENTION.parent.mkdir(parents=True, exist_ok=True)
+            with open(ATTENTION, "a") as f:
+                f.write(f"dup_track\t{album_dir}\tdisc {disc} track {num}: {names}\n")
+    return pairs
+
+
+def _open_easy(path):
+    """mutagen's dict-like view of a file's tags for any format (ID3 TPE2, MP4 aART and
+    Vorbis ALBUMARTIST all appear as "albumartist"). None when it isn't readable."""
+    import mutagen
+    try:
+        return mutagen.File(path, easy=True)
+    except Exception:
+        return None
+
+
+def _first(audio, tag):
+    try:
+        vals = audio.get(tag) or []
+    except Exception:
+        return ""
+    return next((v.strip() for v in vals if v and v.strip()), "")
+
+
+def library_albumartist_spelling(artist_root, skip=()):
+    """fold(name) -> the way the artist's existing files spell it (most common wins)."""
+    skip = {str(p) for p in skip}
+    counts = Counter()
+    seen = 0
+    for p in sorted(Path(artist_root).rglob("*")):
+        if p.suffix.lower() not in AUDIO_EXT or str(p) in skip:
+            continue
+        audio = _open_easy(p)
+        value = _first(audio, "albumartist") if audio is not None else ""
+        if value:
+            counts[value] += 1
+        seen += 1
+        if seen >= 60:
+            break
+    spelling = {}
+    for value, _ in counts.most_common():
+        spelling.setdefault(fold(value), value)
+    return spelling
+
+
+def ensure_albumartist(tracks, artist_name, artist_root):
+    """Give every track that has no album artist one. Never changes an existing value.
+    The name is the artist Lidarr filed the album under (so it matches the folder),
+    written the way the artist's other files spell it; when Lidarr gave no name the
+    track's own ARTIST tag is used. Saves in place, so hard links to the file (the
+    phone copy) stay intact. Returns how many files were changed."""
+    spelling = library_albumartist_spelling(artist_root, skip=tracks)
+    changed = 0
+    for t in tracks:
+        audio = _open_easy(t)
+        if audio is None:
+            continue
+        if _first(audio, "albumartist"):
+            continue
+        name = (artist_name or "").strip() or _first(audio, "artist")
+        if not name:
+            log(f"  no album artist for {Path(t).name}: no artist name to use either")
+            continue
+        name = spelling.get(fold(name), name)
+        try:
+            if audio.tags is None:
+                audio.add_tags()
+            audio["albumartist"] = [name]
+            audio.save()
+            changed += 1
+        except Exception as e:
+            log(f"  album artist: couldn't write {Path(t).name}: {e}")
+    if changed:
+        log(f"  album artist: set '{name}' on {changed} file(s) that had none")
+    return changed
+
+
+def flag_translations(flacs):
+    """Songs whose (time-synced) lyrics have non-English lines get a 'translate' item in
+    needs_attention.tsv; music-fix then asks yes/no and runs the translation locally."""
+    if os.environ.get("LIDARR_HOOK_TRANSLATE_FLAG", "1") == "0":
+        return
+    try:
+        import translate_lyrics
+        from lyrics_align import is_synced
+        from mutagen.flac import FLAC
+    except Exception:
+        return
+    for t in flacs:
+        try:
+            if is_synced(FLAC(t).get("lyrics", [""])[0]) and translate_lyrics.file_needs_translation(str(t)):
+                ATTENTION.parent.mkdir(parents=True, exist_ok=True)
+                with open(ATTENTION, "a") as f:
+                    f.write(f"translate\t{t}\thas non-English lyric lines\n")
+        except Exception as e:
+            log(f"  translation check failed for {Path(t).name}: {e}")
+
+
 def do_lyrics(tracks, state_for_sweep=None):
     from lyrics_fetcher import apply_lyrics_to_file
     counts = Counter()
@@ -503,9 +668,35 @@ def process_job(job, reconcile=True, api=None, not_found_cache=None, steps=None)
             except Exception as e:
                 log(f"  couldn't update Lidarr: {e}")
 
+    # ---- 1a. one track number, two files that only differ in capitalisation
+    if "dedupe" not in (SKIP | (steps or set())):
+        try:
+            if dedupe_album(album_dir, preferred=tracks):
+                tracks = [t for t in tracks if t.exists()]
+        except Exception as e:
+            log(f"  duplicate check failed: {e}")
+
+    # ---- 1b. album artist, for every format (MP3 fallbacks too)
+    if "albumartist" not in (SKIP | (steps or set())):
+        try:
+            ensure_albumartist(tracks, job.get("artist_name"), artist_dir)
+        except Exception as e:
+            log(f"  album artist step failed: {e}")
+
+    # ---- 1c. tags from MusicBrainz (before lyrics, which search by artist and title)
+    if "mbtag" not in (SKIP | (steps or set())) and os.environ.get("LIDARR_HOOK_MBTAG", "1") != "0":
+        try:
+            import mb_autotag
+            result = mb_autotag.process_album(album_dir)
+            log(f"  MusicBrainz: {result}")
+        except SystemExit as e:                      # MB_CONTACT not set
+            log(f"  MusicBrainz step skipped: {e}")
+        except Exception as e:
+            log(f"  MusicBrainz step failed (the album is left as it was): {e}")
+
     flacs = [t for t in tracks if t.suffix.lower() == ".flac"]
     if not flacs:
-        log("  no FLAC files (MP3 fallback): folders tidied, the FLAC-only steps are skipped")
+        log("  no FLAC files (MP3 fallback): folders and album artist done, the FLAC-only steps are skipped")
         return
     tracks = flacs
     album_dir = album_root(tracks[0])
@@ -533,6 +724,7 @@ def process_job(job, reconcile=True, api=None, not_found_cache=None, steps=None)
             do_lyrics(tracks, not_found_cache)
         except Exception as e:
             log(f"  lyrics failed: {e}")
+        flag_translations(flacs)
 
     # ---- 4. ReplayGain, for the whole album folder, not just the new files
     if "replaygain" not in skip:
@@ -723,13 +915,62 @@ def sweep(root, dry):
                 "tracks": [str(f) for f in (lacking if needs == {"lyrics"} else files)],
             }
             log(f"[{i}/{len(todo)}] {artist_dir.name} / {album_dir.name}  needs: {', '.join(sorted(needs))}")
-            skip_steps = {"lyrics", "replaygain", "images", "tags"} - needs
+            skip_steps = ({"lyrics", "replaygain", "images", "tags"} - needs) | {"albumartist", "dedupe", "mbtag"}   # these have their own commands
             try:
                 process_job(job, reconcile=False, api=api, not_found_cache=nf_cache, steps=skip_steps)
             except Exception as e:
                 log(f"  FAILED: {e}")
             NOT_FOUND.write_text(json.dumps(nf_cache))
     print("Sweep finished. Anything that still needs a person is in", ATTENTION)
+
+
+# ==========================================================================
+# --fix-albumartist : fill missing album artists in a library that already exists
+# ==========================================================================
+
+def fix_albumartist(root, dry):
+    """One artist folder at a time, so each file gets the spelling its own folder uses."""
+    root = Path(root)
+    api = lidarr_or_none()
+    by_path = {}
+    if api:
+        try:
+            by_path = {a["path"]: a["artistName"] for a in api.get("/artist")}
+        except Exception as e:
+            log(f"couldn't list Lidarr artists ({e}); using each folder's name instead")
+    total = files_seen = 0
+    for artist_dir in sorted(d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")):
+        missing = []
+        for p in sorted(artist_dir.rglob("*")):
+            if p.suffix.lower() not in AUDIO_EXT:
+                continue
+            files_seen += 1
+            audio = _open_easy(p)
+            if audio is not None and not _first(audio, "albumartist"):
+                missing.append(p)
+        if not missing:
+            continue
+        name = by_path.get(str(artist_dir)) or artist_dir.name
+        print(f"{artist_dir.name}: {len(missing)} file(s) without an album artist -> '{name}'")
+        if dry:
+            total += len(missing)
+            continue
+        total += ensure_albumartist(missing, name, artist_dir)
+    verb = "would be changed" if dry else "changed"
+    print(f"{total} of {files_seen} audio file(s) {verb}.")
+
+
+def fix_duplicates(root, apply):
+    root = Path(root)
+    total = 0
+    for artist_dir in sorted(d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")):
+        for album_dir in sorted(d for d in artist_dir.iterdir() if d.is_dir()):
+            for keep, other in dedupe_album(album_dir, apply=apply):
+                total += 1
+                if not apply:
+                    print(f"{artist_dir.name}/{album_dir.name}: '{other.name}' duplicates '{keep.name}'")
+    verb = "moved to " + str(QUARANTINE) if apply else "found. Nothing changed - re-run with --apply"
+    print(f"{total} duplicate track(s) {verb}.")
 
 
 # ==========================================================================
@@ -744,6 +985,10 @@ def main():
         return fix_case(argv[argv.index("--fix-case") + 1], "--apply" in argv)
     if "--sweep" in argv:
         return sweep(argv[argv.index("--sweep") + 1], "--dry-run" in argv)
+    if "--fix-duplicates" in argv:
+        return fix_duplicates(argv[argv.index("--fix-duplicates") + 1], "--apply" in argv)
+    if "--fix-albumartist" in argv:
+        return fix_albumartist(argv[argv.index("--fix-albumartist") + 1], "--dry-run" in argv)
     if "--check-fake" in argv:
         import flac_check
         return flac_check.main(argv[argv.index("--check-fake") + 1:])

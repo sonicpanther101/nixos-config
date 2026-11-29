@@ -91,10 +91,11 @@ in {
     };
 
     # The shared media folders. Folders that belong to one service are created in
-    # that service's file (kiwix, slskd, radicale, forgejo backups).
+    # that service's file (kiwix, slskd, forgejo backups).
     systemd.tmpfiles.rules = [
       "d ${dataDir}/Music            2775 ${username} users -"
       "d ${dataDir}/PhoneMusic       2775 ${username} users -"
+      "d ${dataDir}/IPodWeekly       2775 ${username} users -"
       "d ${dataDir}/Downloads        2775 ${username} users -"
       "d ${dataDir}/TV               2775 ${username} users -"
       "d ${dataDir}/Movies           2775 ${username} users -"
