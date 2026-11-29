@@ -373,6 +373,7 @@ def sweep_paths(root):
 
 
 def main(argv):
+    os.umask(0o002)   # what this writes in the shared state folder stays writable for the group
     if not argv:
         print(__doc__)
         return 1

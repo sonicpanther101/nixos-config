@@ -17,6 +17,10 @@ What can be fixed from here, without typing anything:
   no lyrics found            search again; or a rough draft transcribed by Whisper
   non-English lyrics         "Translate?" yes/no: the local AI adds the (English) lines
   album tags unclear         pick the right MusicBrainz release from the best candidates
+  two files, one track       the whole album folder is listed; keep one, the other is set aside
+  censored lyrics (f***ing)  shows the lines it would change; yes/no
+  album tag spelled twice    pick the spelling (album artist / album / genre / year)
+  FLAC above 16-bit/44.1kHz  yes/no: convert in place (each file checked first), redo ReplayGain
 Whisper and the AI run on this machine; the first Whisper use downloads its model.
 """
 import curses
@@ -49,12 +53,21 @@ TITLES = {
     "failed_job": "Import step crashed",
     "translate": "Non-English lyrics: translate?",
     "tag_review": "Album tags need a decision",
+    "censored": "Censored words in the lyrics",
+    "tag_spelling": "One album, two spellings",
+    "hires": "FLACs above 16-bit / 44.1 kHz",
 }
 
 
 # ==========================================================================
 # reading the problem list
 # ==========================================================================
+
+def find_named(folder, name):
+    """Every file under `folder` called exactly `name`. (rglob(name) would treat a name like
+    'Song [Live].flac' as a pattern and find nothing.)"""
+    return [p for p in Path(folder).rglob("*") if p.name == name and p.is_file()]
+
 
 def key_of(kind, target):
     return f"{kind}|{target}"
@@ -134,7 +147,7 @@ def still_a_problem(it):
             return not has_synced(lyrics) and not lyrics
         if kind == "dup_track":
             names = it["note"].split(": ", 1)[-1].split(" | ")
-            return sum(1 for n in names if (Path(target) / n).exists() or any(Path(target).rglob(n))) > 1
+            return sum(1 for n in names if find_named(target, n)) > 1
         if kind == "translate":
             import translate_lyrics
             return Path(target).exists() and translate_lyrics.file_needs_translation(target)
@@ -142,16 +155,68 @@ def still_a_problem(it):
             return Path(target).is_dir() and review_file(target).exists() and not album_has_mbid(target)
         if kind == "failed_job":
             return Path(target).exists()
+        if kind == "censored":
+            import extra_fixes
+            return Path(target).exists() and extra_fixes.file_has_censored(target)
+        if kind == "tag_spelling":
+            import extra_fixes
+            album, tag = extra_fixes.split_spelling_target(target)
+            return Path(album).is_dir() and bool(extra_fixes.spelling_variants(album, tag))
+        if kind == "hires":
+            import extra_fixes
+            return Path(target).is_dir() and bool(extra_fixes.hires_files(target))
     except Exception:
         return True       # can't tell: better to ask than to hide it
     return True           # fake_flac: only a person can say it's dealt with
 
 
+AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav"}
+
+
+def _mmss(seconds):
+    seconds = int(round(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def folder_listing(album_dir, mark=()):
+    """Every file in an album folder (discs and all), as (text, style) rows for the screen.
+    style is 'hl' for the files named in `mark`, 'dim' for non-audio, '' for the rest.
+    Files in `mark` also show the title and track number written inside them, because the
+    file name alone doesn't say which of two files is the right one."""
+    album = Path(album_dir)
+    rows = []
+    try:
+        files = sorted((p for p in album.rglob("*") if p.is_file()), key=lambda p: str(p).lower())
+    except OSError as e:
+        return [(f"(could not read the folder: {e})", "dim")]
+    width = min(60, max((len(str(p.relative_to(album))) for p in files if p.suffix.lower() in AUDIO_EXT), default=0))
+    for p in files:
+        rel = str(p.relative_to(album))
+        if p.suffix.lower() not in AUDIO_EXT:
+            rows.append((rel, "dim"))
+            continue
+        extra = []
+        try:
+            import mutagen
+            a = mutagen.File(p, easy=True)
+            if a is not None and a.info is not None:
+                extra.append(_mmss(a.info.length))
+            extra.append(f"{p.stat().st_size / 1e6:.1f} MB")
+            if p.name in mark and a is not None:
+                extra.append("title \"" + (a.get("title") or ["?"])[0] + "\"")
+                extra.append("track tag " + (a.get("tracknumber") or ["?"])[0])
+        except Exception:
+            pass
+        hl = p.name in mark
+        rows.append((("* " if hl else "  ") + rel.ljust(width) + ("   " + "  ".join(extra) if extra else ""), "hl" if hl else ""))
+    return rows
+
+
 def describe(it):
-    """-> (heading, [detail lines]) for the screen."""
+    """-> (heading, [detail lines], [(listing text, style)]) for the screen."""
     kind, target = it["kind"], it["target"]
-    lines = []
-    if kind in ("unsynced_plain", "not_found", "error", "translate"):
+    lines, listing = [], []
+    if kind in ("unsynced_plain", "not_found", "error", "translate", "censored"):
         p = Path(target)
         parts = p.parts
         lines.append(f"Artist: {parts[-3] if len(parts) >= 3 else '?'}")
@@ -162,14 +227,49 @@ def describe(it):
         lines.append(f"Artist: {p.parent.name}")
         lines.append(f"Album:  {p.name}")
         lines.append(it["note"].split(": ", 1)[0].capitalize())
+        names = it["note"].split(": ", 1)[-1].split(" | ")
+        listing = folder_listing(target, mark=set(names))
     elif kind == "tag_review":
         p = Path(target)
         lines.append(f"Artist: {p.parent.name}")
         lines.append(f"Album:  {p.name}")
+    elif kind in ("tag_spelling", "hires"):
+        import extra_fixes
+        album, tag = extra_fixes.split_spelling_target(target) if kind == "tag_spelling" else (target, "")
+        p = Path(album)
+        lines.append(f"Artist: {p.parent.name}")
+        lines.append(f"Album:  {p.name}")
+        if kind == "tag_spelling":
+            lines.append(f"Tag:    {tag}")
+            common = dict(extra_fixes.spelling_variants(album, tag))
+            top = max(common, key=common.get) if common else None
+            for f in extra_fixes.album_flacs(album):
+                try:
+                    v = (extra_fixes.FLAC(f).get(tag, [""])[0] or "").strip() or "(none)"
+                except Exception:
+                    v = "(unreadable)"
+                listing.append((f"{'  ' if v == top else '* '}{f.relative_to(album)}   {v}", "" if v == top else "hl"))
+        else:
+            hi = {str(path): (b, r) for path, b, r in extra_fixes.hires_files(album)}
+            for f in extra_fixes.album_flacs(album):
+                b, r = hi.get(str(f)) or (None, None)
+                if b is None:
+                    info = extra_fixes.FLAC(f).info
+                    b, r, mark = info.bits_per_sample, info.sample_rate, ""
+                else:
+                    mark = "* "
+                listing.append((f"{mark or '  '}{f.relative_to(album)}   {b}-bit / {r / 1000:g} kHz", "hl" if mark else ""))
     elif kind == "fake_flac":
         lines.append(target)
     elif kind == "failed_job":
         lines.append(it["note"].replace("import step crashed: ", ""))
+    if kind == "censored":
+        try:
+            import extra_fixes
+            shown, more = extra_fixes.censor_preview(target, limit=40)
+            listing = [(l, "") for l in shown] + ([(f"... and {more} more line(s)", "dim")] if more else [])
+        except Exception as e:
+            listing = [(f"(could not read the lyrics: {e})", "dim")]
     if kind == "unsynced_plain":
         try:
             from lyrics_align import failure_for
@@ -178,7 +278,7 @@ def describe(it):
                 lines.append("Last Whisper try: " + earlier)
         except Exception:
             pass
-    return TITLES.get(kind, kind), lines
+    return TITLES.get(kind, kind), lines, listing
 
 
 # ==========================================================================
@@ -273,12 +373,37 @@ def fix_keep_file(it, keep_name):
     for n in names:
         if n == keep_name:
             continue
-        for found in list(album.rglob(n)):
+        for found in find_named(album, n):
             dest = QUARANTINE / time.strftime("%Y-%m-%d") / str(found).lstrip("/")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(found), str(dest))
             moved += 1
     return True, f"kept {keep_name}; {moved} file(s) moved to {QUARANTINE}", True
+
+
+def fix_censored_item(it):
+    import extra_fixes
+    ok, msg = extra_fixes.fix_censored(it["target"])
+    return ok, msg, ok
+
+
+def fix_no_censor(it):
+    import extra_fixes
+    extra_fixes.decline_censored(it["target"])
+    return True, "left as it is (asked again only if the lyrics change)", True
+
+
+def fix_spelling(it, value):
+    import extra_fixes
+    album, tag = extra_fixes.split_spelling_target(it["target"])
+    n = extra_fixes.set_spelling(album, tag, value)
+    return True, f"{tag} is now '{value}' on {n} file(s)", True
+
+
+def fix_downsize(it):
+    import extra_fixes
+    ok, msg = extra_fixes.downsize_album(it["target"])
+    return ok, msg, ok
 
 
 def fix_retry_job(it):
@@ -330,8 +455,21 @@ def actions_for(it):
             out.append((f"Keep only: {n}", lambda i, n=n: fix_keep_file(i, n)))
     elif kind == "failed_job":
         out += [("Yes - retry the import step", fix_retry_job), ("Discard this job", discard_job)]
+    elif kind == "censored":
+        out += [("Yes - fill in the words shown above", fix_censored_item),
+                ("No - leave the lyrics as they are", fix_no_censor)]
+    elif kind == "tag_spelling":
+        import extra_fixes
+        album, tag = extra_fixes.split_spelling_target(it["target"])
+        for value, n in extra_fixes.spelling_variants(album, tag)[:4]:
+            out.append((f"Use: {value} ({n} file{'s' if n != 1 else ''})", lambda i, v=value: fix_spelling(i, v)))
+    elif kind == "hires":
+        out += [("Yes - convert to 16-bit / 44.1 kHz (replaces the files, keeps tags and cover)", fix_downsize)]
     out.append(("No - skip for now", None))
-    out.append(("Not on MusicBrainz / never ask again" if kind == "tag_review" else "Never ask about this again", "dismiss"))
+    never = {"tag_review": "Not on MusicBrainz / never ask again",
+             "hires": "No - keep them as they are (never ask again)",
+             "tag_spelling": "Leave it as it is (never ask again)"}
+    out.append((never.get(kind, "Never ask about this again"), "dismiss"))
     return out
 
 
@@ -345,13 +483,13 @@ def bar(done, total, width):
     return "\u2588" * filled + "\u2591" * (width - filled)
 
 
-def draw(stdscr, idx, total, it, actions, sel, status=""):
+def draw(stdscr, idx, total, it, actions, sel, status="", scroll=0, desc=None):
     stdscr.erase()
     h, w = stdscr.getmaxyx()
     pct = 100 * idx // max(total, 1)
     stdscr.addnstr(0, 1, f"my-music-fix   problem {idx + 1} of {total}", w - 2, curses.A_BOLD)
     stdscr.addnstr(1, 1, f"{bar(idx, total, min(w - 12, 50))} {pct:3d}%", w - 2)
-    heading, lines = describe(it)
+    heading, lines, listing = desc if desc is not None else describe(it)
     row = 3
     stdscr.addnstr(row, 1, heading, w - 2, curses.A_BOLD | curses.A_UNDERLINE)
     row += 2
@@ -360,12 +498,30 @@ def draw(stdscr, idx, total, it, actions, sel, status=""):
             stdscr.addnstr(row, 3, part, w - 4)
             row += 1
     note = it.get("note", "")
-    if note and it["kind"] not in ("dup_track", "failed_job"):
+    if note and it["kind"] not in ("dup_track", "failed_job", "tag_spelling", "hires", "censored"):
         row += 1
         for part in textwrap.wrap(note, max(w - 4, 10)):
             if row < h - 3:
                 stdscr.addnstr(row, 3, part, w - 4, curses.A_DIM)
                 row += 1
+    status_lines = textwrap.wrap(status, max(w - 4, 10)) if status else []
+    menu_rows = len(actions) + 1
+    # the file list gets whatever the menu and the status line leave; it scrolls when it is longer
+    avail = h - row - 2 - menu_rows - (len(status_lines) + 1 if status_lines else 0) - 1
+    if listing and avail >= 3:
+        row += 1
+        show = avail - 1                                   # one row for the "n more" hint
+        scroll = max(0, min(scroll, max(0, len(listing) - show)))
+        window = listing[scroll:scroll + show]
+        for text, style in window:
+            attr = curses.A_BOLD if style == "hl" else curses.A_DIM if style == "dim" else curses.A_NORMAL
+            stdscr.addnstr(row, 3, text, w - 4, attr)
+            row += 1
+        above, below = scroll, len(listing) - scroll - len(window)
+        if above or below:
+            hint = f"{len(listing)} files: " + ("PgUp for " + str(above) + " above  " if above else "") + ("PgDn for " + str(below) + " more" if below else "")
+            stdscr.addnstr(row, 3, hint, w - 4, curses.A_DIM)
+            row += 1
     row += 1
     for i, (label, _fn) in enumerate(actions):
         if row >= h - 2:
@@ -373,27 +529,52 @@ def draw(stdscr, idx, total, it, actions, sel, status=""):
         attr = curses.A_REVERSE if i == sel else curses.A_NORMAL
         stdscr.addnstr(row, 3, ("> " if i == sel else "  ") + label + " ", w - 4, attr)
         row += 1
-    if status:
-        stdscr.addnstr(min(row + 1, h - 3), 3, status, w - 4, curses.A_BOLD)
-    stdscr.addnstr(h - 1, 1, "up/down choose   Enter select   q quit", w - 2, curses.A_DIM)
+    if status_lines:
+        row += 1
+        for part in status_lines:                          # long messages (full paths) wrap instead of being cut off
+            if row >= h - 1:
+                break
+            stdscr.addnstr(row, 3, part, w - 4, curses.A_BOLD)
+            row += 1
+    hint = "up/down choose   Enter select   q quit" + ("   PgUp/PgDn scroll the list" if listing else "")
+    stdscr.addnstr(h - 1, 1, hint, w - 2, curses.A_DIM)
     stdscr.refresh()
+    return scroll
 
 
 def pick(stdscr, idx, total, it, actions):
-    sel = 0
+    sel, scroll = 0, 0
+    desc = describe(it)                                    # read the folder once, not on every key
     while True:
-        draw(stdscr, idx, total, it, actions, sel)
+        scroll = draw(stdscr, idx, total, it, actions, sel, scroll=scroll, desc=desc)
         k = stdscr.getch()
         if k in (curses.KEY_UP, curses.KEY_LEFT, ord("k")):
             sel = (sel - 1) % len(actions)
         elif k in (curses.KEY_DOWN, curses.KEY_RIGHT, ord("j"), 9):
             sel = (sel + 1) % len(actions)
+        elif k == curses.KEY_NPAGE:
+            scroll += 5
+        elif k == curses.KEY_PPAGE:
+            scroll -= 5
+        elif k == curses.KEY_HOME:
+            scroll = 0
+        elif k == curses.KEY_END:
+            scroll = 10 ** 6                               # draw() clamps it to the end
         elif k in (10, 13, curses.KEY_ENTER):
-            return sel
+            return sel, desc, scroll
         elif k == ord("q"):
-            return None
+            return None, desc, scroll
         elif k == curses.KEY_RESIZE:
             continue
+
+
+def explain_error(e):
+    """The message for a failed fix. A PermissionError names the path and says what to do."""
+    if isinstance(e, PermissionError):
+        where = getattr(e, "filename", None) or str(e)
+        return (f"permission denied: {where}\n(the folder must be writable by group 'users'. "
+                f"On the server: sudo systemctl start music-pipeline-state-perms)")
+    return f"error: {e}"
 
 
 def run(stdscr, items):
@@ -405,7 +586,7 @@ def run(stdscr, items):
     total = len(items)
     for idx, it in enumerate(items):
         actions = actions_for(it)
-        choice = pick(stdscr, idx, total, it, actions)
+        choice, desc, scroll = pick(stdscr, idx, total, it, actions)
         if choice is None:
             break
         label, fn = actions[choice]
@@ -416,12 +597,17 @@ def run(stdscr, items):
             resolved.append(it["key"])
             stats["dismissed"] += 1
         else:
-            draw(stdscr, idx, total, it, actions, choice, status="Working...")
+            draw(stdscr, idx, total, it, actions, choice, status="Working...", scroll=scroll, desc=desc)
             try:
                 ok, msg, done = fn(it)
             except Exception as e:
-                ok, msg, done = False, f"error: {e}", False
-            draw(stdscr, idx, total, it, actions, choice, status=("Done: " if ok else "Not fixed: ") + msg)
+                ok, msg, done = False, explain_error(e), False
+            # the list is read again, so it shows the folder as it is after the fix
+            try:
+                desc = describe(it)
+            except Exception:
+                pass
+            draw(stdscr, idx, total, it, actions, choice, status=("Done: " if ok else "Not fixed: ") + msg, scroll=scroll, desc=desc)
             if done:
                 resolved.append(it["key"])
                 stats["fixed"] += 1
@@ -462,10 +648,13 @@ def save_state(items, resolved, dismissed):
 
 
 def main(argv):
+    # whatever this makes in the state directory (the duplicates folder, say) must stay writable
+    # for the lidarr user and the hook, which share it with you through the group 'users'
+    os.umask(0o002)
     items = load_items()
     if "--list" in argv:
         for it in items:
-            heading, lines = describe(it)
+            heading, lines, _listing = describe(it)
             print(f"{heading}: " + " / ".join(l.split(": ", 1)[-1] for l in lines))
         print(f"{len(items)} problem(s) waiting.")
         return 0

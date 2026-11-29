@@ -613,6 +613,7 @@ def sweep(root, dry, again):
 
 
 def main(argv):
+    os.umask(0o002)   # what this writes in the shared state folder stays writable for the group
     dry = "--dry-run" in argv
     if "--undo" in argv:
         return undo(argv[argv.index("--undo") + 1])

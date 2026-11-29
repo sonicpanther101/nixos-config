@@ -38,9 +38,20 @@
 #
 #   `music-fix` (run it on the server, or `my-music-fix` from the PC, which logs in for you)
 #   steps through what the hook couldn't finish by itself: lyrics that are only plain text or
-#   weren't found, tracks that share a number, fake FLACs it kept, import jobs that crashed.
+#   weren't found, tracks that share a number (the whole album folder is listed, PgUp/PgDn
+#   scrolls it), fake FLACs it kept, import jobs that crashed.
 #   One screen per problem with a progress bar; arrow keys + Enter pick "Yes, fix it" (first
 #   entry), another fix, "skip" or "never ask again". Things that fixed themselves are dropped.
+#   The rest of the old music_pipeline that needs a yes/no is in there too (the hook lists
+#   them after every import, step 6): censored words in lyrics (f***ing: it shows the lines it
+#   would change), an album that spells its album artist / album / genre / year two ways (you
+#   pick the spelling), and FLACs above 16-bit / 44.1 kHz (convert in place, each file checked
+#   before it replaces the original, ReplayGain redone). For the library you already have, once:
+#      sudo -u lidarr lidarr-hook --flag-review "/srv/data/Music/My Playlist" --dry-run
+#      sudo -u lidarr lidarr-hook --flag-review "/srv/data/Music/My Playlist"
+#   Permission denied in music-fix means something in the state folder was made by a process
+#   with the wrong umask. music-pipeline-state-perms below repairs it on every rebuild/boot;
+#   by hand: sudo systemctl start music-pipeline-state-perms
 #   It can also do the work itself, with nothing to type (STEP 17): time plain lyrics line by
 #   line with Whisper, draft lyrics from the audio, ask "translate this song?" yes/no and run
 #   your translate_lyrics script on the local AI, and let you pick the right MusicBrainz
@@ -145,6 +156,20 @@ let
     musicDir = "${dataDir}/Music";
   };
 
+  # The hook runs under Lidarr's umask (022), so folders it made in the state directory (the
+  # duplicates folder) and in Whisper's model cache were closed to your user: music-fix then
+  # failed with "Permission denied" when it moved a duplicate. The programs now set umask 002
+  # themselves; this repairs what was already made. Not recursive over the library, only these.
+  fixStatePerms = pkgs-stable.writeShellScript "fix-music-pipeline-state" ''
+    set -eu
+    for d in ${lidarrHookState} /var/lib/lyrics-align; do
+      [ -d "$d" ] || continue
+      ${pkgs-stable.coreutils}/bin/chgrp -R users "$d"
+      ${pkgs-stable.findutils}/bin/find "$d" -type d -exec ${pkgs-stable.coreutils}/bin/chmod 2775 {} +
+      ${pkgs-stable.findutils}/bin/find "$d" -type f -exec ${pkgs-stable.coreutils}/bin/chmod g+rw {} +
+    done
+  '';
+
   # Not inside Lidarr's own folder (that one is private to the lidarr user): music-fix runs as you
   lidarrHookState = "/var/lib/music-pipeline";
   lidarrHook = pkgs-stable.callPackage ../../../packages/lidarr-hook.nix {
@@ -230,6 +255,17 @@ in {
           serviceConfig = {
             Type = "oneshot";
             ExecStart = fixMusicPerms;
+          };
+        };
+
+        # Runs as root on boot and on a rebuild (and by hand, see STEP 14): makes the state
+        # folder and Whisper's model cache group-writable again. See fixStatePerms.
+        music-pipeline-state-perms = {
+          description = "Make the music pipeline's state folder group-writable";
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = fixStatePerms;
           };
         };
 

@@ -48,6 +48,10 @@ AlbumDownload  Queue a job and return straight away, so Lidarr's import queue
                  3. lyrics: LRCLIB then NetEase (lyrics_fetcher.py)
                  4. ReplayGain track + album (replaygain.py), whole album at once
                  5. front cover + artist image (lidarr_images.py)
+                 6. things only you can decide (extra_fixes.py): censored words in the lyrics,
+                    an album that spells its album artist / album / genre / year two ways, FLACs
+                    above 16-bit / 44.1 kHz. Nothing is changed here; each one goes on the
+                    music-fix list (needs_attention.tsv) as a yes/no question
 
 Run by hand
 -----------
@@ -63,6 +67,9 @@ Run by hand
                                                library (all audio formats), one artist
                                                folder at a time
     lidarr_hook.py --check-fake PATH...        report suspicious FLACs; never deletes
+    lidarr_hook.py --flag-review ROOT [--dry-run]
+                                               step 6 for a library that already exists:
+                                               list what music-fix should ask about
 
 Tracks that still need a human (lyrics only unsynced, or not found) are listed
 in  <state dir>/needs_attention.tsv  for lyrics_checker.py to chew through.
@@ -71,7 +78,7 @@ Environment (all optional)
     MUSIC_PIPELINE_STATE   state/log/queue dir          (default ~/.music_pipeline/lidarr)
     LIDARR_CONFIG_XML      Lidarr's config.xml          (default: found next to its data dir)
     LIDARR_URL / LIDARR_API_KEY   override what config.xml says
-    LIDARR_HOOK_SKIP       comma list of: lyrics,replaygain,images,tags,fakecheck,albumartist,dedupe,mbtag
+    LIDARR_HOOK_SKIP       comma list of: lyrics,replaygain,images,tags,fakecheck,albumartist,dedupe,mbtag,review
     LIDARR_HOOK_FAKE_ACTION  delete (default) or report: what to do with fake FLACs
 """
 
@@ -524,6 +531,41 @@ def flag_translations(flacs):
             log(f"  translation check failed for {Path(t).name}: {e}")
 
 
+def flag_review(album_dir, flacs, dry=False):
+    """Step 6: ask extra_fixes what a person has to decide about this album and list it in
+    needs_attention.tsv. Lines already listed are not added twice. -> the lines found"""
+    import extra_fixes
+    lines = extra_fixes.review_lines(album_dir, flacs)
+    have = set(ATTENTION.read_text(errors="replace").splitlines()) if ATTENTION.exists() else set()
+    new = [l for l in lines if l not in have]
+    if new and not dry:
+        ATTENTION.parent.mkdir(parents=True, exist_ok=True)
+        with open(ATTENTION, "a") as f:
+            f.write("".join(l + "\n" for l in new))
+    if new:
+        log(f"  review: {len(new)} thing(s) for music-fix" + (" (dry run)" if dry else ""))
+    return lines
+
+
+def flag_review_library(root, dry):
+    """--flag-review ROOT: step 6 for every album that is already in the library."""
+    albums = defaultdict(list)
+    for p in sorted(Path(root).rglob("*.flac")):
+        albums[album_root(p)].append(p)
+    total = 0
+    for i, (album_dir, files) in enumerate(albums.items(), 1):
+        try:
+            found = flag_review(album_dir, files, dry)
+        except Exception as e:
+            log(f"{album_dir}: review check failed: {e}")
+            continue
+        total += len(found)
+        for line in found:
+            print(f"[{i}/{len(albums)}] {line.replace(chr(9), '  ')}")
+    print(f"{total} thing(s) in {len(albums)} album(s)" + (" (dry run, nothing listed)." if dry else
+          f". Listed in {ATTENTION} - run music-fix to go through them."))
+
+
 def do_lyrics(tracks, state_for_sweep=None):
     from lyrics_fetcher import apply_lyrics_to_file
     counts = Counter()
@@ -758,6 +800,13 @@ def process_job(job, reconcile=True, api=None, not_found_cache=None, steps=None)
         except Exception as e:
             log(f"  images failed: {e}")
 
+    # ---- 6. questions for music-fix (nothing is changed here)
+    if "review" not in skip:
+        try:
+            flag_review(album_dir, tracks)
+        except Exception as e:
+            log(f"  review check failed: {e}")
+
 
 # ==========================================================================
 # --fix-case : tidy folders that were already split
@@ -915,7 +964,7 @@ def sweep(root, dry):
                 "tracks": [str(f) for f in (lacking if needs == {"lyrics"} else files)],
             }
             log(f"[{i}/{len(todo)}] {artist_dir.name} / {album_dir.name}  needs: {', '.join(sorted(needs))}")
-            skip_steps = ({"lyrics", "replaygain", "images", "tags"} - needs) | {"albumartist", "dedupe", "mbtag"}   # these have their own commands
+            skip_steps = ({"lyrics", "replaygain", "images", "tags"} - needs) | {"albumartist", "dedupe", "mbtag", "review"}   # these have their own commands
             try:
                 process_job(job, reconcile=False, api=api, not_found_cache=nf_cache, steps=skip_steps)
             except Exception as e:
@@ -978,6 +1027,10 @@ def fix_duplicates(root, apply):
 # ==========================================================================
 
 def main():
+    # Lidarr runs this with its own umask (022): folders it made in the state directory (the
+    # duplicates folder, say) were then closed to your user, and music-fix got "Permission
+    # denied". Everything made here is group-writable, like the folders it lives in.
+    os.umask(0o002)
     argv = sys.argv[1:]
     if "--worker" in argv:
         return worker()
@@ -985,6 +1038,8 @@ def main():
         return fix_case(argv[argv.index("--fix-case") + 1], "--apply" in argv)
     if "--sweep" in argv:
         return sweep(argv[argv.index("--sweep") + 1], "--dry-run" in argv)
+    if "--flag-review" in argv:
+        return flag_review_library(argv[argv.index("--flag-review") + 1], "--dry-run" in argv)
     if "--fix-duplicates" in argv:
         return fix_duplicates(argv[argv.index("--fix-duplicates") + 1], "--apply" in argv)
     if "--fix-albumartist" in argv:
