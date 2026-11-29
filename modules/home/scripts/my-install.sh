@@ -238,6 +238,11 @@ install() {
                 mem_max=6G
                 extra_args+=(--max-jobs 2 --cores 2)
                 ;;
+            server)
+                cpu_weight=20
+                mem_max=6G
+                extra_args+=(--max-jobs 2 --cores 2)
+                ;;
             *)
                 echo "${RED}No resource limits configured for host '${host}', running unrestricted.${NORMAL}"
                 ;;
