@@ -154,8 +154,8 @@
       };
     };
 
-    ollama = {
-      enable = !config.my.isServer;
+    ollama = lib.mkIf (config.my.isHighPower && !config.my.isServer) {
+      enable = true;
       package = pkgs-stable.ollama-cuda;
       loadModels = [ "qwen2.5-coder:7b" "qwen3.6:35b-a3b-mtp-q4_K_M" ]; 
       environmentVariables = {
@@ -189,7 +189,7 @@
     pay-respects = {
       enable = true;
       package = pkgs-stable.pay-respects;
-      aiIntegration = lib.mkIf config.my.isHighPower {
+      aiIntegration = lib.mkIf (config.my.isHighPower && !config.my.isServer) {
         locale = "en-nz";
         model = "qwen2.5-coder:7b";
         url = "http://127.0.0.1:11434/v1/chat/completions";

@@ -195,10 +195,19 @@ let
 in {
   config = lib.mkIf config.my.isServer {
     # The local AI (Ollama) answers on 127.0.0.1:11434 and pulls its model on first start
+    # CPU-only on purpose (the OptiPlex 7050 has no Nvidia GPU) and kept small:
+    # one model in memory at a time, short context.
     services.ollama = {
       enable = true;
+      package = pkgs-stable.ollama;
       host = "127.0.0.1";
       loadModels = [ ollamaModel ];
+      environmentVariables = {
+        OLLAMA_NO_CLOUD = "1";
+        OLLAMA_NUM_PARALLEL = "1";
+        OLLAMA_MAX_LOADED_MODELS = "1";
+        OLLAMA_CONTEXT_LENGTH = "4096";
+      };
     };
 
     systemd = {
