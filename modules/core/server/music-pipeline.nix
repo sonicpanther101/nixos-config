@@ -137,7 +137,7 @@ let
   inherit (import ./vars.nix) dataDir secretsDir domain;
 
   # The local AI and Whisper. ollamaModel is also what your translate_lyrics script uses.
-  ollamaModel = "qwen2.5:7b";
+  ollamaModel = "qwen2.5:3b";
   mbContact = "adam@${domain}";   # CHANGE ME to a real address: MusicBrainz requires one
   whisperCache = "/var/lib/lyrics-align/models";
 

@@ -5,7 +5,7 @@
 # mbContact goes into the User-Agent of every MusicBrainz request (their rules: a real
 # email address or URL). ollamaUrl/ollamaModel is the local AI that settles close calls.
 { lib, writeShellScriptBin, python3, ffmpeg-headless, chromaprint, stateDir, lidarrDataDir
-, mbContact, ollamaUrl ? "http://127.0.0.1:11434", ollamaModel ? "qwen2.5:7b" }:
+, mbContact, ollamaUrl ? "http://127.0.0.1:11434", ollamaModel ? "qwen2.5:3b" }:
 
 writeShellScriptBin "lidarr-hook" ''
   export PATH=${lib.makeBinPath [ ffmpeg-headless chromaprint ]}:$PATH

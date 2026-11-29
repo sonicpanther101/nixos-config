@@ -3,7 +3,7 @@
 # new album; this is the same code for the albums you already have (--sweep) and for undoing
 # (--undo). The Python lives in ./music-pipeline.
 { lib, writeShellScriptBin, python3, chromaprint, stateDir, mbContact
-, ollamaUrl ? "http://127.0.0.1:11434", ollamaModel ? "qwen2.5:7b" }:
+, ollamaUrl ? "http://127.0.0.1:11434", ollamaModel ? "qwen2.5:3b" }:
 
 writeShellScriptBin "mb-autotag" ''
   export PATH=${lib.makeBinPath [ chromaprint ]}:$PATH

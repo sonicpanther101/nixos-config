@@ -4,7 +4,7 @@ Used where a person would otherwise have to decide between a few concrete option
 MusicBrainz release is this album?). The model only ever CHOOSES; every value that ends up in
 a tag comes from MusicBrainz, never from the model's own wording.
 
-Environment: OLLAMA_URL (default http://127.0.0.1:11434), OLLAMA_MODEL (default qwen2.5:7b).
+Environment: OLLAMA_URL (default http://127.0.0.1:11434), OLLAMA_MODEL (default qwen2.5:3b).
 """
 import json
 import os
@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
+MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 
 
 class AIUnavailable(Exception):

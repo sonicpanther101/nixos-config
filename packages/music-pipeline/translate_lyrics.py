@@ -14,7 +14,7 @@ from pathlib import Path
 from change_display import auto_applied_note, format_change, is_case_only
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
+DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 
 # Scripts that must never appear in an English translation (Cyrillic, Hebrew,
 # Arabic, Indic, Thai, Hangul jamo, kana, CJK, Hangul syllables).
