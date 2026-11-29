@@ -9,7 +9,7 @@ IPOD="/run/media/$USER/ADAM_S IPOD"
 SRC="$HOME/driveBig/IPodWeekly"
 MANIFEST="$SRC/MANIFEST.tsv"
 DEST="$IPOD/iPod_Control/Music/F00"
-RESERVE=$((100 * 1024 * 1024))   # spare room kept free for the DB rebuild
+RESERVE=$((5 * 1024 * 1024))   # spare room kept free for the DB rebuild
 
 progress() {
     local label=$1 cur=$2 total=$3 width=30
