@@ -81,8 +81,8 @@ map({ 'n', 'v' }, '<leader>c', '"_c', { desc = 'Change without yank' })
 map('n',          '<leader>C', '"_C', { desc = 'Change to end of line without yank' })
 
 -- ── Quick-edit config ────────────────────────────────────────────────────────
-map('n', '<leader>nn', '<cmd>e ~/nixos-config/modules/home/neovim/lua/<CR>',
-  { desc = 'Neovim: open lua config dir' })
+map('n', '<leader>nn', '<cmd>e ~/nixos-config/modules/home/neovim/<CR>',
+  { desc = 'Neovim: open config dir' })
 
 -- ── Diagnostic navigation ────────────────────────────────────────────────────
 -- TIP: [d and ]d jump between LSP errors/warnings (like the squigglies in VSCode)
@@ -94,7 +94,7 @@ map('n', ']d', function()
   vim.diagnostic.jump({ count = 1, float = true })
 end, { desc = 'Diagnostic: next' })
 map('n', '<leader>ca', vim.lsp.buf.code_action, { desc = 'Code Action', silent = true })
-map('n', '<leader>e', vim.diagnostic.open_float, { desc = 'Diagnostic: show message' })
+map('n', '<leader>xd', vim.diagnostic.open_float, { desc = 'Diagnostic: show message' })
 map('n', '<leader>q', vim.diagnostic.setloclist,  { desc = 'Diagnostic: list all'    })
 
 -- ── Terminal ─────────────────────────────────────────────────────────────────

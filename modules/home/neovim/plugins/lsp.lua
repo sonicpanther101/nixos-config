@@ -114,12 +114,10 @@ vim.api.nvim_create_autocmd('LspAttach', {
     map('gI',         tb.lsp_implementations,          'Go to implementation')
     map('gt',         tb.lsp_type_definitions,         'Go to type definition')
     map('K',          vim.lsp.buf.hover,               'Hover docs')
-    map('<C-k>',      vim.lsp.buf.signature_help,      'Signature help')
+    map('<leader>cs', vim.lsp.buf.signature_help,      'Signature help')
     map('<leader>rn', vim.lsp.buf.rename,              'Rename symbol')
     map('<leader>ca', vim.lsp.buf.code_action,         'Code action')
-    map('<leader>cf', function()
-      vim.lsp.buf.format({ async = true })
-    end, 'Format file')
+    -- <leader>cf (format) lives in plugins/formatting.lua so it also works without an LSP
 
     -- Toggle inlay hints (shows parameter names and inferred types inline)
     if vim.lsp.inlay_hint then
