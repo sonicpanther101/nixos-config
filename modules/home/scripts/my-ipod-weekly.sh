@@ -75,8 +75,10 @@ fi
 rm -f -- "$DEST"/*          # permanent delete, no trash
 
 copied=0; cur=""; cur_files=(); aborted=0
+ok_files=()      # tracks of albums that were copied completely
 for i in "${!names[@]}"; do
     if [[ ${albums[i]} != "$cur" ]]; then
+        ok_files+=("${cur_files[@]}")
         cur=${albums[i]}; cur_files=()
     fi
     progress "  Copying" "$copied" "$total"
@@ -93,6 +95,7 @@ for i in "${!names[@]}"; do
 done
 progress "  Copying" "$copied" "$total"
 echo
+(( aborted )) || ok_files+=("${cur_files[@]}")
 (( aborted )) && echo "  Some albums were not copied; the rest are on the iPod."
 
 # ---------- 3. Rebuild the iPod database ----------
@@ -102,3 +105,9 @@ python3 ./3build_db.py || exit 1
 echo "Syncing to disk (this can take a while)..."
 sync
 echo "Done."
+
+# ---------- Scrobble this week's set ----------
+# Queued with times spread over the next week (my-scrobble --help for the details)
+if (( ${#ok_files[@]} )); then
+    my-scrobble add -- "${ok_files[@]/#/$SRC/}" || echo "  (scrobble queue skipped)"
+fi

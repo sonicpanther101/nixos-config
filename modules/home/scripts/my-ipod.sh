@@ -148,6 +148,7 @@ echo "  ${#plan[@]} album(s) to copy, $(human "$total_bytes") total."
 
 copied=0
 n=0
+scrobble=()      # files of albums that were copied completely
 for idx in "${plan[@]}"; do
     n=$(( n + 1 ))
     label="  Album $n/${#plan[@]}"
@@ -167,9 +168,16 @@ for idx in "${plan[@]}"; do
         for t in "${tracks[@]}"; do rm -f -- "$DEST/$t"; done
         break
     fi
+    scrobble+=("${tracks[@]/#/$SRC/}")
     progress "$label" "$copied" "$total_bytes"
 done
 echo
 
 # ---------- 4. Update iPod database ----------
 Update
+
+# ---------- Scrobble what was just copied ----------
+# Queued with times spread over the next week (my-scrobble --help for the details)
+if (( ${#scrobble[@]} )); then
+    my-scrobble add -- "${scrobble[@]}" || echo "  (scrobble queue skipped)"
+fi

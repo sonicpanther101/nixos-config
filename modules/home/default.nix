@@ -7,6 +7,7 @@
     ./neovim
     ./terminal
     ./scripts
+    ./scrobble.nix
     ./style.nix
     ./services.nix
     ./git.nix
