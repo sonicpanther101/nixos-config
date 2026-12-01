@@ -7,6 +7,7 @@
     (bottles.override { removeWarningPopup = true; })     # Windows emulater, Wine prefix manager
     lmstudio-bionic                                       # Bionic is an easy to use desktop app for experimenting with local and open-source LLMs
     goose-desktop                                         # Open-source, extensible AI agent
+    beeper                                                # Unified messaging app
 
   ]) ++ (with pkgs-stable; [                              # Stable packages (less frequently updated)
                                                           # Fonts
@@ -140,7 +141,6 @@
     libreoffice                                           # Comprehensive, professional-quality productivity suite, a variant of openoffice.org
     anki-bin                                              # Flashcards app
     moonlight-qt                                          # Remote desktop interface to go with the sunshine service
-    beeper                                                # Unified messaging app
     xournalpp                                             # Note taking and pdf annotating app
 
   ]) ++ lib.optionals (!isServer) [                       # Not installed on the server
