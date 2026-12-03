@@ -30,7 +30,7 @@
     hyprland.url = "github:hyprwm/Hyprland/v0.57.2";
 
     waybar-git = {
-      url = "github:Alexays/Waybar/16843896794a9c595139318420f81f40e84f8c78";
+      url = "github:Alexays/Waybar/0.16.0";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
