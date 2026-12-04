@@ -148,7 +148,7 @@
   ] ++ lib.optionals (!isServer && isHighPower) [         # Desktop-only apps, not installed on the server
     (pkgs-stable.callPackage ../../packages/tagscanner.nix { inherit pkgs-stable inputs; })
     (pkgs-stable.callPackage ../../packages/mp3tag.nix { inherit pkgs-stable inputs; })
-    (pkgs-stable.bambu-studio.override { withNvidiaGLWorkaround = true; })  # Bambu Studio, Nvidia GL workaround `LIBGL_ALWAYS_SOFTWARE=1 bambu-studio`
+    (pkgs-unstable.bambu-studio.override { withNvidiaGLWorkaround = true; })  # Bambu Studio, Nvidia GL workaround `LIBGL_ALWAYS_SOFTWARE=1 bambu-studio`
   ] ++ (if isHighPower then (with pkgs-stable; [ # Host-specific additions
     ddcutil                                               # Desktop brighness controller
     freecad                                               # 3D Print designing software
