@@ -61,6 +61,7 @@ if ok_wk then
     { '<leader>n', group = 'Neovim config' },
     { '<leader>c', group = 'Code (LSP)' },
     { '<leader>x', group = 'Trouble / diagnostics' },
+    { '<leader>m', group = 'Markdown' },
   })
 end
 

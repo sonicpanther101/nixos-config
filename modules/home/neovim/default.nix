@@ -74,6 +74,8 @@ in {
       vp.diffview-nvim
       vp.nvim-lint
       vp.conform-nvim
+
+      vp.render-markdown-nvim
     ];
 
     initLua = ''
@@ -90,6 +92,7 @@ in {
       require('plugins.neogit')
       require('plugins.linting')
       require('plugins.formatting')
+      require('plugins.markdown')
     '';
   };
 
@@ -107,5 +110,6 @@ in {
     "nvim/lua/plugins/neogit.lua".source            = ./plugins/neogit.lua;
     "nvim/lua/plugins/linting.lua".source            = ./plugins/linting.lua;
     "nvim/lua/plugins/formatting.lua".source         = ./plugins/formatting.lua;
+    "nvim/lua/plugins/markdown.lua".source           = ./plugins/markdown.lua;
   };
 }

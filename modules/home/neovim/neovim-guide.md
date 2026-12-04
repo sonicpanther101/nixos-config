@@ -514,6 +514,10 @@ While in multi-cursor mode, normal Vim commands (`c`, `i`, `A`, `d`...) apply at
 
 Comments containing `TODO`, `FIXME`, `HACK`, `NOTE` and so on are highlighted. `]t` / `[t` jump between them, `<leader>st` lists them all.
 
+### Markdown rendering (render-markdown.nvim)
+
+In markdown files, headings, code blocks, tables, checkboxes and links are drawn prettily in the buffer. `<leader>mr` toggles between that rendered view and plain text. While you are in Insert mode the raw text is always shown, so editing is never awkward. Settings live in `plugins/markdown.lua`.
+
 ---
 
 ## 11. VSCode to Neovim translation
@@ -569,6 +573,7 @@ Comments containing `TODO`, `FIXME`, `HACK`, `NOTE` and so on are highlighted. `
 | `<C-space>` | n | run the Python file in a right-hand terminal split |
 | `<leader>nn` | n | open the nvim config directory |
 | `<leader>u` | n | Undotree |
+| `<leader>mr` | n | toggle markdown rendering / plain text |
 
 **Search**: `<C-p>` `<leader>sf sg sw sb sh sk sd sr s. ss sS sn st`
 **Harpoon**: `<leader>a` `<C-e>` `<C-1>`..`<C-4>` `<C-S-p>` `<C-S-n>`
