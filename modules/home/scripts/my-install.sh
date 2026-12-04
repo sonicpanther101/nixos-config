@@ -14,7 +14,7 @@ Help()
     echo "t     Show error trace"
     echo "u     Git pull to update"
     echo "p     Launch shtris during the build"
-    echo "l     Limit CPU/memory used for the rebuild"
+    echo "l     Limit CPU/memory used for the rebuild (always on for the server)"
     echo "b     Use 'nh os boot' instead of 'switch' (stage for next reboot, don't activate now)"
     echo "r     Build on a remote build host (nh --build-host <user>@<ip>), e.g. build laptop kernels on the PC"
     echo "U     Build host user (implies -r). Prompted for if not given and no default for this host"
@@ -49,6 +49,11 @@ case ${host} in
     laptop-2)
         default_build_user="adam"
         default_build_ip=""
+        ;;
+    server)
+        # The server runs other services, so always leave CPU/memory free
+        # for them (same as passing -l).
+        limit_resources=true
         ;;
 esac
 
