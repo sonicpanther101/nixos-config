@@ -88,6 +88,15 @@
           type = if isServer then "sendonly" else "receiveonly";
           devices = builtins.filter (d: d == "desktop" || d == "server") sharedDevices;
         };
+
+        # The other way round: `my-ipod-weekly` writes a marker file here once the set is on
+        # the iPod, and the server's ipod-weekly.path unit then builds the next set.
+        "iPod Weekly Request" = {
+          id = "ipod-weekly-req-m4k8t";
+          path = "${basePath}/IPodWeeklyRequest/";
+          type = if isServer then "receiveonly" else "sendonly";
+          devices = builtins.filter (d: d == "desktop" || d == "server") sharedDevices;
+        };
       };
     };
   };

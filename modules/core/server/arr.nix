@@ -10,7 +10,7 @@
 # they all read and write the same folders in ${dataDir}.
 # Music quality (FLAC first, MP3 if there is no FLAC, upgraded later) is set in Lidarr's
 # web UI, see STEP 16 in soularr.nix; lidarr-search below re-runs the searches daily.
-{ lib, config, pkgs-stable, ... }:
+{ lib, config, pkgs-stable, pkgs-unstable, ... }:
 let
   inherit (import ./vars.nix) dataDir;
 
@@ -52,6 +52,7 @@ in {
     services = {
       prowlarr = {
         enable = true;
+        package = pkgs-unstable.prowlarr;
         openFirewall = true;    # 9696
       };
       sonarr = {
@@ -66,6 +67,7 @@ in {
       };
       lidarr = {
         enable = true;
+        package = pkgs-unstable.lidarr;
         group = "users";
         openFirewall = true;    # 8686
       };

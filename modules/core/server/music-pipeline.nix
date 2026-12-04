@@ -96,10 +96,11 @@
 #   the dry run lists your most played Last.fm albums that found no folder, so you can
 #   see if any need renaming. Plays only count if the phone player scrobbles to Last.fm.
 #
-# STEP 16 — iPod nano folder (950 MB of MP3, a different set of whole albums every week):
-#   Every Sunday at 04:00 ipod-weekly picks albums at random, leaving out any used in the
-#   last 8 weeks, converts them to MP3 (same ffmpeg settings and file names as my-ipod) and
-#   puts them in ${dataDir}/IPodWeekly with a MANIFEST.tsv. Syncthing sends that folder to the
+# STEP 16 — iPod nano folder (950 MB of MP3, a different set of whole albums each time):
+#   Each time `my-ipod-weekly` has put a set on the iPod, the server builds the next one:
+#   ipod-weekly picks albums at random, leaving out any used in the last 8 sets, converts
+#   them to MP3 (same ffmpeg settings and file names as my-ipod) and puts them in
+#   ${dataDir}/IPodWeekly with a MANIFEST.tsv. Syncthing sends that folder to the
 #   desktop (~/driveBig/IPodWeekly, receive only). No partial albums: an album is in whole or
 #   not at all, and the size is checked on the converted files, rounded up to the iPod's
 #   cluster size. Size and blacklist length are capMb and cooldownWeeks in the ipodWeekly call.
@@ -110,7 +111,12 @@
 #        sudo systemctl start ipod-weekly ; journalctl -u ipod-weekly -n 40
 #   c. On the PC, with the iPod plugged in: `my-ipod-weekly`. It checks that Syncthing has
 #      delivered the whole set, replaces the music on the iPod and rebuilds its database
-#      (the same 3build_db.py step as my-ipod). my-ipod itself is unchanged.
+#      (the same 3build_db.py step as my-ipod), then writes a marker into
+#      ~/driveBig/IPodWeeklyRequest. Syncthing sends it to the server ("iPod Weekly Request"
+#      folder, accept it on both sides once), ipod-weekly.path sees it and starts the build,
+#      so the next set arrives while you work through this one. There is no weekly timer
+#      any more; to build one by hand use the commands in b.
+#      my-ipod itself is unchanged.
 #
 # STEP 17 — MusicBrainz, a local AI and Whisper do the metadata and lyric timing:
 #   Every new album: mb-autotag finds the MusicBrainz release (from tags, a search, or if you
@@ -337,11 +343,10 @@ in {
           };
         };
 
-        # This week's iPod folder (STEP 16). Converting ~1 GB of MP3 takes a while, hence the
-        # low priority and the long timeout.
+        # The next iPod folder (STEP 16), started by ipod-weekly.path below. Converting ~1 GB
+        # of MP3 takes a while, hence the low priority and the long timeout.
         ipod-weekly = {
-          description = "Build this week's iPod folder";
-          startAt = "Sun *-*-* 04:00:00";
+          description = "Build the next iPod folder";
           unitConfig.RequiresMountsFor = dataDir;
           serviceConfig = {
             Type = "oneshot";
@@ -393,8 +398,13 @@ in {
         };
       };
 
-      # If the server was off on Sunday, build the folder when it is next on
-      timers.ipod-weekly.timerConfig.Persistent = true;
+      # `my-ipod-weekly` on the PC writes this file (Syncthing carries it here) once the
+      # current set is on the iPod; that starts the build of the next one, no schedule.
+      paths.ipod-weekly = {
+        description = "Build the next iPod folder when the PC asks";
+        wantedBy = [ "multi-user.target" ];
+        pathConfig.PathChanged = "${dataDir}/IPodWeeklyRequest/next";
+      };
     };
 
     # `lidarr-hook` and `music-fix` (STEP 14), `phone-music-sync` (STEP 15) and `ipod-weekly`

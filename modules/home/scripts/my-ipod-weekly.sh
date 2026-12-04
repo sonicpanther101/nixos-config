@@ -106,6 +106,21 @@ echo "Syncing to disk (this can take a while)..."
 sync
 echo "Done."
 
+# ---------- Ask the server to build the next set ----------
+# Only after every album copied and the database was rebuilt. Syncthing carries this marker
+# to the server, whose ipod-weekly.path unit then starts the build, so the next set is
+# ready (and delivered here) long before it is needed.
+if (( ! aborted )); then
+    REQ="$HOME/driveBig/IPodWeeklyRequest"
+    if mkdir -p "$REQ" && date +%s > "$REQ/next.tmp" && mv -f -- "$REQ/next.tmp" "$REQ/next"; then
+        echo "Asked the server to build the next set."
+    else
+        echo "  (could not ask the server for the next set)"
+    fi
+else
+    echo "Not asking for the next set: some albums were not copied."
+fi
+
 # ---------- Scrobble this week's set ----------
 # Queued with times spread over the next week (my-scrobble --help for the details)
 if (( ${#ok_files[@]} )); then
