@@ -35,6 +35,8 @@ in {
     "my-ipod"
     "my-ipod-weekly"
     "my-music-fix"
+    "my-send"
+    "my-receive"
   ] ++ lib.optionals isHighPower [
     "my-vm"
   ]);

@@ -14,8 +14,8 @@
     nameservers = [ "1.1.1.1" "8.8.8.8" ];
     firewall = {
       enable = true;
-      # Syncthing sync (22000)
-      allowedTCPPorts = [ 22000 ];
+      # Syncthing sync (22000), my-receive (47474)
+      allowedTCPPorts = [ 22000 47474 ];
       # Syncthing sync (22000, QUIC) + local discovery (21027), plus wake on lan
       allowedUDPPorts = [ 22000 21027 ] ++ lib.optional (config.my.wakeOnLanInterface != null) 9;
     };

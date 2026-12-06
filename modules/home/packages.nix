@@ -46,6 +46,9 @@
     grim                                                  # Grab images from a Wayland compositor
     slurp                                                 # Select a region in a Wayland compositor
     progress                                              # Tool that shows the progress of coreutils programs
+    pv                                                    # Pipe viewer, progress bar used by my-send / my-receive
+    netcat-openbsd                                        # nc, raw TCP stream used by my-send / my-receive
+    zenity                                                # GTK folder picker dialogs for my-send / my-receive
                                                           # File managers, icons & visual disk tools
     nemo-with-extensions                                  # File browser
     nemo-preview                                          # File previewer for Nemo
