@@ -12,6 +12,7 @@ let
   torrent = "org.qbittorrent.qBittorrent.desktop";
   archive-manager = "org.gnome.FileRoller.desktop";
   notebook = "com.github.xournalpp.xournalpp.desktop";
+  messenger = "beeper.desktop";
 in {
   xdg = {
     desktopEntries = {
@@ -54,6 +55,8 @@ in {
         "application/xhtml+xml" = browser;
         "application/x-extension-xhtml" = browser;
         "application/x-extension-xht" = browser;
+
+        "x-scheme-handler/beeper" = messenger;
 
         "x-scheme-handler/magnet" = torrent;
         "application/x-bittorrent" = torrent;

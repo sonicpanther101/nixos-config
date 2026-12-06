@@ -47,7 +47,7 @@ Normal-mode commands are sentences: **operator + (count) + motion/text object**.
 
 Combine them with a motion: `dw` deletes a word, `d3j` deletes this line and 3 below, `y$` yanks to end of line, `ci"` changes the text inside quotes. Doubling the operator acts on the whole line: `dd`, `yy`, `cc`, `>>`.
 
-Once you know ~6 operators and ~15 motions you know ~90 commands. That is why Vim feels like it multiplies.
+Once you know \~6 operators and \~15 motions you know \~90 commands. That is why Vim feels like it multiplies.
 
 ---
 
