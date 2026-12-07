@@ -45,6 +45,11 @@ in {
       # switched on automatically; replaces the separate Radicale service.
       extraApps = { inherit (nextcloud.packages.apps) calendar tasks; };
       extraAppsEnable = true;
+      appstoreEnable = true;
+      settings.recognize = {
+        node_binary = "${pkgs-stable.nodejs}/bin/node";
+        nice_binary = "${pkgs-stable.coreutils}/bin/nice";
+      };
 
       hostName = cloudHost;   # also added to trusted_domains automatically
       https = true;           # Cloudflare handles TLS, the tunnel delivers plain http to nginx
