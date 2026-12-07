@@ -7,6 +7,7 @@
     enableNushellIntegration = true;
 
     settings = {
+      scan_timeout = 100;
 
       directory = {
         format = "[ ](bold #89b4fa)[ $path ]($style)";
