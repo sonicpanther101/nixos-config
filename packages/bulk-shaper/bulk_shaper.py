@@ -411,16 +411,16 @@ def run(cfg):
                     caps[d] = new
 
             now = time.time()
-            started, finished = episodes.update(now, state, delta, base, caps, load)
-            if started:
-                log(f"busy period started: +{started['over_ms']:.0f} ms over normal "
-                    f"{started['base_ms']:.0f} ms; apps at {load['down'] / 1000:.0f}/"
+            began, ended = episodes.update(now, state, delta, base, caps, load)
+            if began:
+                log(f"busy period started: +{began['over_ms']:.0f} ms over normal "
+                    f"{began['base_ms']:.0f} ms; apps at {load['down'] / 1000:.0f}/"
                     f"{load['up'] / 1000:.0f} Mbit (down/up) under caps {caps['down'] // 1000}/"
                     f"{caps['up'] // 1000}")
-            if finished:
-                log(f"busy period over: {describe_episode(finished)}")
+            if ended:
+                log(f"busy period over: {describe_episode(ended)}")
                 if cfg.log_dir:
-                    log_episode(cfg, finished)
+                    log_episode(cfg, ended)
             if cfg.log_dir and (state != last_state or now - last_sample >= cfg.sample_every):
                 log_sample(cfg, state, rtt, base, delta, caps, load)
                 last_sample = now
