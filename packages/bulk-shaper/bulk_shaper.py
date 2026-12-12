@@ -22,6 +22,16 @@ the marked class on the network card (upload) and, through an IFB device, on the
     bulk_shaper.py run        set everything up, then adjust the caps until stopped
     bulk_shaper.py teardown   remove all of it (also done by systemd when the unit stops)
     bulk_shaper.py status     show the current caps, bulk throughput and latency
+    bulk_shaper.py history [hours]   list the "busy periods" (somebody else was using the
+                                     internet and the apps were held back), default 24 hours
+
+Logs (BULK_LOG_DIR, /var/log/bulk-shaper on the server, readable by everyone)
+    journalctl -u bulk-shaper     every cap change, plus a line when a busy period starts
+                                  and another, with a summary, when it ends
+    episodes.jsonl                one line per finished busy period (what `history` reads)
+    samples.csv                   latency, caps and app speeds every few seconds (and at
+                                  every change of link state), for graphing or digging
+    Each file is moved to <file>.1 when it gets big, so they never fill the disk.
 
 Environment (set by packages/bulk-shaper.nix)
     BULK_IFACE          network card the internet comes in on
@@ -33,6 +43,8 @@ Environment (set by packages/bulk-shaper.nix)
     BULK_BAD_MS         latency this far above normal = somebody is using the link (default 25)
     BULK_GOOD_MS        latency this close to normal = link is idle enough (default 10)
     BULK_INTERVAL       seconds between adjustments (default 2)
+    BULK_LOG_DIR        where episodes.jsonl and samples.csv go (empty = don't write them)
+    BULK_LOG_INTERVAL   seconds between rows in samples.csv (default 10)
 """
 import json
 import os
@@ -49,6 +61,11 @@ TABLE = "bulk_shaper"       # our own nftables table (separate from the NixOS fi
 MARK = 2                    # packet/connection mark meaning "bulk"
 BULK_CLASS = "1:20"
 STATE_FILE = "/run/bulk-shaper/state.json"
+
+EPISODE_GRACE = 30          # a busy period is over after this many seconds without a "busy" reading
+SAMPLES_MAX = 10_000_000    # bytes before samples.csv is moved to samples.csv.1
+EPISODES_MAX = 1_000_000    # same for episodes.jsonl
+SAMPLES_HEADER = "time,state,rtt_ms,normal_ms,over_ms,down_cap_mbit,up_cap_mbit,down_mbit,up_mbit"
 
 # Addresses that never leave the house: not counted as bulk, so the web UIs stay fast.
 LAN4 = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16"
@@ -69,10 +86,144 @@ class Config:
         self.bad_ms = float(e.get("BULK_BAD_MS", "25"))
         self.good_ms = float(e.get("BULK_GOOD_MS", "10"))
         self.interval = float(e.get("BULK_INTERVAL", "2"))
+        self.log_dir = e.get("BULK_LOG_DIR", "")
+        self.sample_every = float(e.get("BULK_LOG_INTERVAL", "10"))
 
 
 def log(msg):
     print(msg, flush=True)
+
+
+# ─── log files ───────────────────────────────────────────────────────────────
+def stamp(t=None):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+
+
+def fmt_dur(seconds):
+    s = int(round(seconds))
+    h, rest = divmod(s, 3600)
+    m, s = divmod(rest, 60)
+    if h:
+        return f"{h}h {m:02d}m"
+    return f"{m}m {s:02d}s" if m else f"{s}s"
+
+
+_warned = set()
+
+
+def write_log(path, line, max_bytes, header=None):
+    """Append one line to a log file. Past max_bytes the file is moved to <file>.1 (replacing
+    the previous .1) and a new one is started. A problem writing never stops the shaping."""
+    try:
+        try:
+            if os.path.getsize(path) >= max_bytes:
+                os.replace(path, path + ".1")
+        except FileNotFoundError:
+            pass
+        fresh = not os.path.exists(path)
+        with open(path, "a") as f:
+            if fresh and header:
+                f.write(header + "\n")
+            f.write(line + "\n")
+    except OSError as e:
+        if path not in _warned:
+            _warned.add(path)
+            log(f"bulk-shaper: can't write {path}: {e}")
+
+
+def log_sample(cfg, state, rtt, base, delta, caps, load):
+    def f(v, nd=1):
+        return "" if v is None else f"{v:.{nd}f}"
+    row = ",".join([stamp(), state, f(rtt), f(base), f(delta), f(caps["down"] / 1000, 0),
+                    f(caps["up"] / 1000, 0), f(load["down"] / 1000), f(load["up"] / 1000)])
+    write_log(os.path.join(cfg.log_dir, "samples.csv"), row, SAMPLES_MAX, SAMPLES_HEADER)
+
+
+def log_episode(cfg, ep):
+    write_log(os.path.join(cfg.log_dir, "episodes.jsonl"), json.dumps(ep), EPISODES_MAX)
+
+
+def read_episodes(log_dir):
+    """Every finished busy period on disk, oldest first."""
+    found = []
+    for name in ("episodes.jsonl.1", "episodes.jsonl"):
+        try:
+            with open(os.path.join(log_dir, name)) as f:
+                for line in f:
+                    try:
+                        found.append(json.loads(line))
+                    except ValueError:
+                        pass            # half-written line: skip it
+        except OSError:
+            pass
+    return found
+
+
+class Episodes:
+    """Groups the readings into \"busy periods\": stretches of time in which somebody saturated
+    the link. A period starts at the first \"busy\" reading and is over once `grace` seconds
+    pass without another one (the shaper's own cuts bring the latency back down, so busy
+    readings come in bursts rather than as one unbroken run)."""
+
+    def __init__(self, interval, grace=EPISODE_GRACE):
+        self.interval = interval
+        self.grace = grace
+        self.cur = None
+
+    def update(self, now, state, delta, base, caps, load):
+        """caps and load are {"down": kbit/s, "up": kbit/s}. Returns (started, finished):
+        the summary of a period that has just begun and of one that has just ended (or None)."""
+        started = finished = None
+        c = self.cur
+        if c and state in ("ok", "quiet") and now - c["last_busy"] >= self.grace:
+            finished = self.summary(c)
+            self.cur = c = None
+        if state == "busy" and c is None:
+            c = self.cur = {"start": now, "last_busy": now, "base_ms": base, "committed": None,
+                            "agg": {"n": 0, "busy": 0, "peak": 0.0, "low_down": caps["down"],
+                                    "low_up": caps["up"], "sum_down": 0.0, "sum_up": 0.0}}
+            started = {"start": now, "base_ms": base, "over_ms": delta}
+        if c and state != "unknown":
+            a = c["agg"]
+            a["n"] += 1
+            a["peak"] = max(a["peak"], delta)
+            a["low_down"] = min(a["low_down"], caps["down"])
+            a["low_up"] = min(a["low_up"], caps["up"])
+            a["sum_down"] += load["down"]
+            a["sum_up"] += load["up"]
+            if state == "busy":
+                a["busy"] += 1
+                c["last_busy"] = now
+                c["committed"] = dict(a)    # numbers up to the last busy reading only, so
+                                            # the quiet tail of the grace time doesn't dilute them
+        return started, finished
+
+    def summary(self, c):
+        a = c["committed"]
+        return {
+            "start": c["start"], "end": c["last_busy"],
+            "seconds": c["last_busy"] - c["start"] + self.interval,
+            "busy_pct": round(100 * a["busy"] / a["n"]),
+            "peak_over_ms": round(a["peak"], 1), "normal_ms": round(c["base_ms"], 1),
+            "low_down_mbit": round(a["low_down"] / 1000), "low_up_mbit": round(a["low_up"] / 1000),
+            "avg_down_mbit": round(a["sum_down"] / a["n"] / 1000, 1),
+            "avg_up_mbit": round(a["sum_up"] / a["n"] / 1000, 1),
+        }
+
+    def ongoing(self):
+        c = self.cur
+        return self.summary(c) if c and c["committed"] else None
+
+    def close(self):
+        """The shaper is stopping: end any period in progress."""
+        c, self.cur = self.cur, None
+        return self.summary(c) if c and c["committed"] else None
+
+
+def describe_episode(ep):
+    return (f"{fmt_dur(ep['seconds'])}, busy {ep['busy_pct']}% of the time, worst +{ep['peak_over_ms']:.0f} ms "
+            f"over normal {ep['normal_ms']:.0f} ms; apps held down to {ep['low_down_mbit']}/"
+            f"{ep['low_up_mbit']} Mbit (down/up), averaging {ep['avg_down_mbit']:.0f}/{ep['avg_up_mbit']:.0f}")
 
 
 def sh(*cmd, check=True):
@@ -219,8 +370,16 @@ def run(cfg):
     dev = {"down": IFB, "up": cfg.iface}
     last = {d: (time.monotonic(), class_bytes(dev[d])) for d in dev}
     base = None
+    episodes = Episodes(cfg.interval)
+    last_state, last_sample = None, 0.0
     log(f"bulk-shaper: {', '.join(cfg.users)} on {cfg.iface}; down {cfg.min_down // 1000}-"
         f"{cfg.max_down // 1000} Mbit, up {cfg.min_up // 1000}-{cfg.max_up // 1000} Mbit")
+    if cfg.log_dir:
+        try:
+            os.makedirs(cfg.log_dir, exist_ok=True)
+        except OSError as e:
+            log(f"bulk-shaper: can't create {cfg.log_dir}: {e}")
+        log(f"bulk-shaper: history in {cfg.log_dir} (run `bulk-shaper history`)")
 
     while not stop.is_set():
         started = time.monotonic()
@@ -251,6 +410,22 @@ def run(cfg):
                             f"(link {state}, +{delta:.0f} ms over {base:.0f} ms)")
                     caps[d] = new
 
+            now = time.time()
+            started, finished = episodes.update(now, state, delta, base, caps, load)
+            if started:
+                log(f"busy period started: +{started['over_ms']:.0f} ms over normal "
+                    f"{started['base_ms']:.0f} ms; apps at {load['down'] / 1000:.0f}/"
+                    f"{load['up'] / 1000:.0f} Mbit (down/up) under caps {caps['down'] // 1000}/"
+                    f"{caps['up'] // 1000}")
+            if finished:
+                log(f"busy period over: {describe_episode(finished)}")
+                if cfg.log_dir:
+                    log_episode(cfg, finished)
+            if cfg.log_dir and (state != last_state or now - last_sample >= cfg.sample_every):
+                log_sample(cfg, state, rtt, base, delta, caps, load)
+                last_sample = now
+            last_state = state
+
             os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
             with open(STATE_FILE, "w") as f:
                 json.dump({
@@ -259,12 +434,18 @@ def run(cfg):
                     "down_cap_mbit": caps["down"] / 1000, "up_cap_mbit": caps["up"] / 1000,
                     "down_now_mbit": load["down"] / 1000, "up_now_mbit": load["up"] / 1000,
                     "updated": time.time(),
+                    "busy_period": episodes.ongoing(),
                 }, f)
         except Exception as e:      # a hiccup (card down, ping failed): keep the caps, retry
             log(f"bulk-shaper: {e}")
             stop.wait(5)
         stop.wait(max(0.0, cfg.interval - (time.monotonic() - started)))
 
+    final = episodes.close()
+    if final:
+        log(f"busy period cut short by stopping: {describe_episode(final)}")
+        if cfg.log_dir:
+            log_episode(cfg, final)
     log("bulk-shaper: stopping")
 
 
@@ -281,6 +462,38 @@ def status():
     print(f"link:     {s['state']}   (latency {rtt}, normal {base}; updated {age:.0f}s ago)")
     print(f"download: {s['down_now_mbit']:.1f} Mbit/s of a {s['down_cap_mbit']:.0f} Mbit cap")
     print(f"upload:   {s['up_now_mbit']:.1f} Mbit/s of a {s['up_cap_mbit']:.0f} Mbit cap")
+    ep = s.get("busy_period")
+    if ep:
+        print(f"busy period in progress since {time.strftime('%H:%M:%S', time.localtime(ep['start']))}: "
+              f"{describe_episode(ep)}")
+    print("(`bulk-shaper history` lists the earlier busy periods)")
+    return 0
+
+
+def history(hours):
+    log_dir = os.environ.get("BULK_LOG_DIR", "")
+    if not log_dir:
+        print("No log folder configured (BULK_LOG_DIR is empty).")
+        return 1
+    cutoff = time.time() - hours * 3600
+    eps = [e for e in read_episodes(log_dir) if e["end"] >= cutoff]
+    shown = f"{hours:g} hours" if hours != 1 else "hour"
+    if not eps:
+        print(f"No busy periods in the last {shown}: nobody else saturated the internet "
+              f"while the shaper was running.")
+        return 0
+    print(f"Busy periods in the last {shown} (somebody else was using the internet):\n")
+    print(f"{'started':<21}{'lasted':>8}{'busy':>6}  {'worst latency':<18}{'apps held to':<16}apps averaged")
+    print(f"{'':<21}{'':>8}{'':>6}  {'':<18}{'down/up Mbit':<16}down/up Mbit")
+    for e in eps:
+        when = time.strftime("%a %d %b %H:%M:%S", time.localtime(e["start"]))
+        worst = f"+{e['peak_over_ms']:.0f} ms (on {e['normal_ms']:.0f})"
+        print(f"{when:<21}{fmt_dur(e['seconds']):>8}{str(e['busy_pct']) + '%':>6}  {worst:<18}"
+              f"{str(e['low_down_mbit']) + ' / ' + str(e['low_up_mbit']):<16}"
+              f"{e['avg_down_mbit']:.0f} / {e['avg_up_mbit']:.0f}")
+    total = sum(e["seconds"] for e in eps)
+    print(f"\n{len(eps)} busy period{'s' if len(eps) != 1 else ''}, {fmt_dur(total)} in total.")
+    print(f"Raw numbers: {os.path.join(log_dir, 'samples.csv')}   Live: journalctl -u bulk-shaper -f")
     return 0
 
 
@@ -292,6 +505,12 @@ def main():
         teardown()
     elif cmd == "status":
         sys.exit(status())
+    elif cmd == "history":
+        try:
+            hours = float(sys.argv[2]) if len(sys.argv) > 2 else 24.0
+        except ValueError:
+            sys.exit("usage: bulk-shaper history [hours]")
+        sys.exit(history(hours))
     else:
         sys.exit(__doc__)
 

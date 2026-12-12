@@ -78,9 +78,6 @@
     udev.packages = [
       pkgs-stable.qmk-udev-rules
     ];
-
-    # Add getty configuration for auto-login
-    getty.autologinUser = "${username}";
   } // (lib.optionalAttrs config.my.isLaptop {
 
     upower = {
