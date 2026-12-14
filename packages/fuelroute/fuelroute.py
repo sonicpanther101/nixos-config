@@ -15,6 +15,7 @@ import json
 import math
 import re
 import statistics
+from datetime import datetime
 import sys
 import threading
 import time
@@ -37,6 +38,7 @@ MAX_CELLS = 120
 _tiles = {}
 _geo = {}
 _sug = {}
+_state = {"feed_note": ""}
 _lock = threading.Lock()
 
 
@@ -210,20 +212,30 @@ def detours(origin, dest, stations, osrm):
 # ---------- station sources ----------
 
 def parse_petrolspy(data):
-    """Tolerant parser for the PetrolSpy box feed."""
+    """Tolerant parser for the PetrolSpy box feed (field names differ slightly between versions)."""
+    if isinstance(data, list):
+        lst = data
+    else:
+        msg = data.get("message") if isinstance(data, dict) else None
+        lst = (msg.get("list") if isinstance(msg, dict) else None) or \
+              (data.get("list") if isinstance(data, dict) else None) or []
     out = []
-    for s in (data.get("message") or {}).get("list") or []:
+    for s in lst:
         loc = s.get("location") or {}
-        lat, lng = loc.get("y", loc.get("lat")), loc.get("x", loc.get("lng"))
+        lat = loc.get("y", loc.get("lat", s.get("lat")))
+        lng = loc.get("x", loc.get("lng", s.get("lng")))
         if lat is None or lng is None:
             continue
         prices = {}
         for key, v in (s.get("prices") or {}).items():
-            amt = v.get("amount") if isinstance(v, dict) else v
-            upd = v.get("updated") if isinstance(v, dict) else None
-            if amt:
+            amt = v.get("amount", v.get("price")) if isinstance(v, dict) else v
+            upd = v.get("updated", v.get("updatedAt")) if isinstance(v, dict) else None
+            try:
                 amt = float(amt)
-                prices[key.upper()] = (amt * 100 if amt < 10 else amt, upd)
+            except (TypeError, ValueError):
+                continue
+            if amt > 0:
+                prices[str(key)] = (amt * 100 if amt < 10 else amt, upd)
         out.append({"id": str(s.get("id") or f"{lat},{lng}"), "name": s.get("name") or "?",
                     "brand": s.get("brand") or "", "lat": float(lat), "lng": float(lng),
                     "prices": prices})
@@ -253,6 +265,8 @@ def fetch_cell(i, j, debug=False):
     if debug:
         print(json.dumps(data, indent=1)[:1500], file=sys.stderr)
     stations = parse_petrolspy(data)
+    if not stations:
+        _state["feed_note"] = json.dumps(data)[:200]
     with _lock:
         _tiles[(i, j)] = (now, stations)
     time.sleep(0.4)
@@ -279,14 +293,41 @@ def load_file(path):
             for i, s in enumerate(raw)]
 
 
-def price_for(station, fuel, max_age_days):
-    want = FUELS.get(fuel.lower(), fuel.upper())
-    for key in (want, want.lstrip("U")):
-        if key in station["prices"]:
-            amt, upd = station["prices"][key]
-            if upd and max_age_days and time.time() - upd / 1000 > max_age_days * 86400:
-                return None
-            return amt, upd
+def fuel_matches(key, fuel):
+    """Does a feed key like 'U91', 'DIESEL' or 'E10' mean the fuel the user asked for?"""
+    k = re.sub(r"[^A-Z0-9]", "", str(key).upper())
+    f = fuel.strip().lower()
+    if f in ("91", "95", "98"):
+        return f in k and "E10" not in k and "DIESEL" not in k
+    if f == "diesel":
+        return k in ("DIESEL", "D", "DSL", "ADO")
+    if f == "e10":
+        return "E10" in k
+    if f == "lpg":
+        return "LPG" in k
+    return k == re.sub(r"[^A-Z0-9]", "", f.upper())
+
+
+def updated_seconds(upd):
+    """Feed timestamps may be ms, seconds or ISO text. Returns epoch seconds, or None if unknown."""
+    if upd is None or upd == "":
+        return None
+    try:
+        v = float(upd)
+        return v / 1000 if v > 1e11 else v
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.fromisoformat(str(upd).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def price_for(station, fuel):
+    """(cents per litre, updated-epoch-seconds or None) for this fuel, or None if not sold here."""
+    for key, (amt, upd) in station["prices"].items():
+        if fuel_matches(key, fuel):
+            return amt, updated_seconds(upd)
     return None
 
 
@@ -326,16 +367,33 @@ def search(p):
     stations = (load_file(p["stations"]) if p.get("stations")
                 else fetch_petrolspy(poly, corridor, bool(p.get("debug"))))
 
-    cands = []
+    cands, with_fuel = [], 0
     for s in stations:
-        got = price_for(s, fuel, num(p.get("max_age"), 7))
+        got = price_for(s, fuel)
         if got is None:
             continue
+        with_fuel += 1
         off = dist_to_polyline((s["lat"], s["lng"]), poly)
         if off <= corridor:
-            cands.append({**s, "price": got[0], "updated": got[1], "off_km": off})
+            cands.append({**s, "price": got[0], "upd": got[1], "off_km": off})
     if not cands:
-        raise FuelError("no stations with a fresh price for that fuel near the route")
+        keys = sorted({k for s in stations for k in s["prices"]})
+        if not stations:
+            raise FuelError("The price feed returned no stations for this area. "
+                            f"Feed said: {_state['feed_note'] or 'nothing'}")
+        if not with_fuel:
+            raise FuelError(f"{len(stations)} stations found, but none list a price for '{fuel}'. "
+                            f"Fuel types in the feed: {', '.join(keys[:12]) or 'none'}.")
+        raise FuelError(f"{with_fuel} stations sell {fuel}, but none are within {corridor:g} km of "
+                        "the route. Try a larger 'Max km off route'.")
+    max_age, now, stale_note = num(p.get("max_age"), 7), time.time(), None
+    ages = [None if c["upd"] is None else (now - c["upd"]) / 86400 for c in cands]
+    fresh = [c for c, a in zip(cands, ages) if not max_age or a is None or a <= max_age]
+    if not fresh:
+        stale_note = (f"No prices newer than {max_age:g} days near this route, so these are older "
+                      f"prices (up to {max(a for a in ages if a is not None):.0f} days old).")
+        fresh = cands
+    cands = fresh
 
     for c in cands:  # crude pre-filter keeps the OSRM table request small
         c["crude"] = litres * c["price"] / 100 + (2 * c["off_km"] * 1.3) / 50 * vot
@@ -351,17 +409,16 @@ def search(p):
         cands = ok
     ref = rank(cands, litres, vot, cons)
 
-    now = time.time()
     results = [{
         "name": c["name"], "brand": c["brand"], "lat": c["lat"], "lng": c["lng"],
         "price": round(c["price"], 1), "extra_min": round(c["extra_s"] / 60, 1),
         "extra_km": round(c["extra_km"], 1), "to_km": round(c["to_km"], 1),
         "total": round(c["total"], 2), "saving": round(c["saving"], 2),
-        "age_days": round((now - c["updated"] / 1000) / 86400, 1) if c["updated"] else None,
+        "age_days": round((now - c["upd"]) / 86400, 1) if c["upd"] else None,
     } for c in cands[:int(num(p.get("top"), 5))]]
     return {"origin": origin, "dest": dest, "round_trip": round_trip, "litres": litres,
             "median_price": round(ref, 1), "considered": len(cands), "results": results,
-            "reach_km": None if reach_km is None else round(reach_km)}
+            "reach_km": None if reach_km is None else round(reach_km), "note": stale_note}
 
 
 # ---------- web UI ----------
@@ -397,10 +454,11 @@ a.nav{display:inline-block;margin-top:8px;color:var(--acc);font-weight:600;text-
 <div><label>Car (L/100km)</label><input id="consumption" type="number" inputmode="decimal" value="5.5"></div></div>
 <div class="row"><div><label>Max km off route</label><input id="corridor" type="number" inputmode="decimal" value="8"></div>
 <div><label>Reserve (L)</label><input id="reserve" type="number" inputmode="decimal" value="5"></div></div>
+<div class="row"><div><label>Ignore prices older than (days)</label><input id="maxage" type="number" inputmode="decimal" value="7"></div><div></div></div>
 <p class="m">*Ignored when you enter litres in tank: it then fills to full and only suggests stops you can reach.</p></details>
 <button class="go" id="go">Find best stop</button><div id="out"></div>
 <script>
-const $=i=>document.getElementById(i),SET=["fuel","tank","litres","vot","consumption","corridor","reserve"];
+const $=i=>document.getElementById(i),SET=["fuel","tank","litres","vot","consumption","corridor","reserve","maxage"];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
 try{const s=JSON.parse(localStorage.fr2||"{}");SET.forEach(k=>{if(s[k]!=null)$(k).value=s[k]})}catch(e){}
 let here=null;try{here=JSON.parse(localStorage.frpos||"null")}catch(e){}
@@ -429,13 +487,13 @@ $("go").onclick=async()=>{const out=$("out");
  const s={};SET.forEach(k=>s[k]=$(k).value);try{localStorage.fr2=JSON.stringify(s)}catch(e){}
  const o=$("o").dataset.ll||$("o").value.trim(),d=$("d").dataset.ll||$("d").value.trim(),have=$("have").value;
  if(!o){out.innerHTML='<p class="err">Enter a starting point.</p>';return}
- const q=new URLSearchParams({origin:o,dest:d,fuel:s.fuel,vot:s.vot,consumption:s.consumption,corridor:s.corridor,reserve:s.reserve,litres:s.litres});
+ const q=new URLSearchParams({origin:o,dest:d,fuel:s.fuel,vot:s.vot,consumption:s.consumption,corridor:s.corridor,reserve:s.reserve,litres:s.litres,max_age:s.maxage});
  if(have!==""){q.set("have",have);q.set("tank",s.tank)}
  out.innerHTML='<p class="m">Searching… (first search on a new area can take ~20s)</p>';
  try{const r=await fetch("/api/search?"+q);const j=await r.json();
   if(j.error){out.innerHTML=`<p class="err">${esc(j.error)}</p>`;return}
   const dest=j.round_trip?j.origin:j.dest;
-  out.innerHTML=`<p class="m">${j.litres.toFixed(0)} L · median nearby ${j.median_price} c/L${j.reach_km!=null?` · range ~${j.reach_km} km`:""}</p>`+
+  out.innerHTML=(j.note?`<p class="err">${esc(j.note)}</p>`:"")+`<p class="m">${j.litres.toFixed(0)} L · median nearby ${j.median_price} c/L${j.reach_km!=null?` · range ~${j.reach_km} km`:""}</p>`+
   j.results.map((r,i)=>{
    const url=`https://www.google.com/maps/dir/?api=1&origin=${j.origin}&destination=${dest}&waypoints=${r.lat},${r.lng}&travelmode=driving`;
    const old=r.age_days!=null&&r.age_days>2?` · price ${r.age_days} d old`:"";
@@ -502,6 +560,8 @@ def cli(argv):
     ap.add_argument("--debug", action="store_true", help="print a sample of the raw feed to stderr")
     a = ap.parse_args(argv)
     r = search({k: v for k, v in vars(a).items() if v is not None})
+    if r.get("note"):
+        print(f"\n! {r['note']}")
     print(f"\n{r['litres']:g} L of {a.fuel} | time ${a.vot:g}/h | median nearby {r['median_price']} c/L"
           + (f" | range ~{r['reach_km']} km" if r["reach_km"] is not None else "") + "\n")
     print(f"{'#':<2} {'station':<32} {'c/L':>6} {'+min':>5} {'+km':>5} {'total $':>8} {'saves $':>8}")
