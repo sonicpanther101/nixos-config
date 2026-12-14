@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""fuelroute: find the fuel station that is cheapest once detour time is priced in.
+
+    fuelroute "Hamilton" "Taupo"                 # best stop on the way
+    fuelroute "Hamilton"                         # one location: round trip
+    fuelroute -37.78,175.28 Taupo -f diesel --tank 55 --have 12 --vot 45
+    fuelroute serve --host 0.0.0.0 --port 8787   # phone-friendly web page
+
+Stdlib only. Geocoding: Nominatim. Routing: OSRM. Prices: PetrolSpy map feed
+(crowdsourced, covers NZ) or your own JSON file via --stations.
+"""
+import argparse
+import json
+import math
+import re
+import statistics
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+UA = "fuelroute/0.2 (personal use)"
+PETROLSPY_BOX = "https://petrolspy.com.au/webservice-1/station/box"
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+OSRM = "https://router.project-osrm.org"
+FUELS = {"91": "U91", "95": "U95", "98": "U98", "diesel": "DIESEL", "e10": "E10", "lpg": "LPG"}
+KM_PER_DEG = 111.195
+CELL = 0.2  # degrees; price feed is fetched in fixed cells so they can be cached and shared
+CACHE_TTL = 15 * 60
+MAX_CELLS = 120
+
+_tiles = {}
+_geo = {}
+_lock = threading.Lock()
+
+
+class FuelError(Exception):
+    pass
+
+
+# ---------- plumbing ----------
+
+def get_json(url, retries=3):
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(1 + i)
+    raise FuelError(f"request failed: {url.split('?')[0]} ({last})")
+
+
+def num(v, default=None):
+    if v is None or v == "":
+        return default
+    return float(v)
+
+
+def geocode(text):
+    text = text.strip()
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)", text)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    key = text.lower()
+    if key in _geo:
+        return _geo[key]
+    q = urllib.parse.urlencode({"q": text, "format": "json", "limit": 1, "countrycodes": "nz"})
+    res = get_json(f"{NOMINATIM}?{q}")
+    if not res:
+        raise FuelError(f"could not find place: {text}")
+    time.sleep(1)  # Nominatim policy: max 1 req/s
+    _geo[key] = (float(res[0]["lat"]), float(res[0]["lon"]))
+    return _geo[key]
+
+
+# ---------- geometry ----------
+
+def haversine(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371.0088 * math.asin(math.sqrt(h))
+
+
+def dist_to_polyline(p, poly):
+    """Approx km from point p to a polyline (local flat-earth projection)."""
+    k = math.cos(math.radians(p[0])) * KM_PER_DEG
+
+    def xy(q):
+        return (q[1] - p[1]) * k, (q[0] - p[0]) * KM_PER_DEG
+
+    if len(poly) == 1:
+        x, y = xy(poly[0])
+        return math.hypot(x, y)
+    best = float("inf")
+    ax, ay = xy(poly[0])
+    for q in poly[1:]:
+        bx, by = xy(q)
+        dx, dy = bx - ax, by - ay
+        seg = dx * dx + dy * dy
+        t = 0.0 if seg == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / seg))
+        best = min(best, math.hypot(ax + t * dx, ay + t * dy))
+        ax, ay = bx, by
+    return best
+
+
+def downsample(poly, min_km=0.3):
+    out = [poly[0]]
+    for q in poly[1:-1]:
+        if haversine(out[-1], q) >= min_km:
+            out.append(q)
+    if len(poly) > 1:
+        out.append(poly[-1])
+    return out
+
+
+# ---------- routing ----------
+
+def route_polyline(a, b, osrm):
+    d = get_json(f"{osrm}/route/v1/driving/{a[1]},{a[0]};{b[1]},{b[0]}?overview=full&geometries=geojson")
+    if d.get("code") != "Ok":
+        raise FuelError(f"routing failed: {d.get('code')} {d.get('message', '')}")
+    return [(lat, lng) for lng, lat in d["routes"][0]["geometry"]["coordinates"]]
+
+
+def detours(origin, dest, stations, osrm):
+    """Per station: (extra_seconds, extra_km, km_to_station) via one OSRM table call."""
+    pts = [origin, dest] + [(s["lat"], s["lng"]) for s in stations]
+    coords = ";".join(f"{p[1]},{p[0]}" for p in pts)
+    n = len(stations)
+    src = ";".join(str(i) for i in [0] + list(range(2, n + 2)))
+    dst = ";".join(str(i) for i in [1] + list(range(2, n + 2)))
+    d = get_json(f"{osrm}/table/v1/driving/{coords}?sources={src}&destinations={dst}"
+                 "&annotations=duration,distance")
+    if d.get("code") != "Ok":
+        raise FuelError(f"table lookup failed: {d.get('code')} {d.get('message', '')}")
+    dur, dis = d["durations"], d["distances"]
+    base_t, base_d = dur[0][0] or 0, dis[0][0] or 0
+    out = []
+    for k in range(n):
+        a_t, a_d, b_t, b_d = dur[0][k + 1], dis[0][k + 1], dur[k + 1][0], dis[k + 1][0]
+        if None in (a_t, a_d, b_t, b_d):
+            out.append(None)
+            continue
+        out.append((max(0.0, a_t + b_t - base_t), max(0.0, (a_d + b_d - base_d) / 1000), a_d / 1000))
+    return out
+
+
+# ---------- station sources ----------
+
+def parse_petrolspy(data):
+    """Tolerant parser for the PetrolSpy box feed."""
+    out = []
+    for s in (data.get("message") or {}).get("list") or []:
+        loc = s.get("location") or {}
+        lat, lng = loc.get("y", loc.get("lat")), loc.get("x", loc.get("lng"))
+        if lat is None or lng is None:
+            continue
+        prices = {}
+        for key, v in (s.get("prices") or {}).items():
+            amt = v.get("amount") if isinstance(v, dict) else v
+            upd = v.get("updated") if isinstance(v, dict) else None
+            if amt:
+                amt = float(amt)
+                prices[key.upper()] = (amt * 100 if amt < 10 else amt, upd)
+        out.append({"id": str(s.get("id") or f"{lat},{lng}"), "name": s.get("name") or "?",
+                    "brand": s.get("brand") or "", "lat": float(lat), "lng": float(lng),
+                    "prices": prices})
+    return out
+
+
+def cells_for(poly, corridor_km):
+    cells = set()
+    for lat, lng in poly:
+        dlat = corridor_km / KM_PER_DEG
+        dlng = dlat / max(0.2, math.cos(math.radians(lat)))
+        for la in (lat - dlat, lat, lat + dlat):
+            for ln in (lng - dlng, lng, lng + dlng):
+                cells.add((math.floor(la / CELL), math.floor(ln / CELL)))
+    return cells
+
+
+def fetch_cell(i, j, debug=False):
+    now = time.time()
+    with _lock:
+        hit = _tiles.get((i, j))
+    if hit and now - hit[0] < CACHE_TTL:
+        return hit[1]
+    q = urllib.parse.urlencode({"neLat": (i + 1) * CELL, "neLng": (j + 1) * CELL,
+                                "swLat": i * CELL, "swLng": j * CELL})
+    data = get_json(f"{PETROLSPY_BOX}?{q}")
+    if debug:
+        print(json.dumps(data, indent=1)[:1500], file=sys.stderr)
+    stations = parse_petrolspy(data)
+    with _lock:
+        _tiles[(i, j)] = (now, stations)
+    time.sleep(0.4)
+    return stations
+
+
+def fetch_petrolspy(poly, corridor_km, debug=False):
+    cells = cells_for(poly, corridor_km)
+    if len(cells) > MAX_CELLS:
+        raise FuelError("route too long for one search; split it into legs")
+    found = {}
+    for i, j in sorted(cells):
+        for s in fetch_cell(i, j, debug and not found):
+            found[s["id"]] = s
+    return list(found.values())
+
+
+def load_file(path):
+    """Own data: [{"name","brand","lat","lng","prices":{"91":259.9,"diesel":189.9}}]"""
+    with open(path) as f:
+        raw = json.load(f)
+    return [{"id": f"f{i}", "name": s["name"], "brand": s.get("brand", ""), "lat": s["lat"],
+             "lng": s["lng"], "prices": {k.upper(): (float(v), None) for k, v in s["prices"].items()}}
+            for i, s in enumerate(raw)]
+
+
+def price_for(station, fuel, max_age_days):
+    want = FUELS.get(fuel.lower(), fuel.upper())
+    for key in (want, want.lstrip("U")):
+        if key in station["prices"]:
+            amt, upd = station["prices"][key]
+            if upd and max_age_days and time.time() - upd / 1000 > max_age_days * 86400:
+                return None
+            return amt, upd
+    return None
+
+
+# ---------- ranking ----------
+
+def rank(cands, litres, vot, l_per_100km):
+    """cands: dicts with price (c/L), extra_s, extra_km. Adds cost fields, sorts by total."""
+    ref = statistics.median(c["price"] for c in cands)
+    for c in cands:
+        c["fuel_cost"] = litres * c["price"] / 100
+        c["time_cost"] = c["extra_s"] / 3600 * vot
+        c["drive_cost"] = c["extra_km"] * l_per_100km / 100 * c["price"] / 100
+        c["total"] = c["fuel_cost"] + c["time_cost"] + c["drive_cost"]
+        c["saving"] = litres * (ref - c["price"]) / 100 - c["time_cost"] - c["drive_cost"]
+    cands.sort(key=lambda c: c["total"])
+    return ref
+
+
+def search(p):
+    """p: dict of strings/numbers (from CLI or web). Returns a JSON-able dict or raises FuelError."""
+    osrm = p.get("osrm") or OSRM
+    if not p.get("origin"):
+        raise FuelError("need a starting point")
+    origin = geocode(p["origin"])
+    round_trip = not p.get("dest")
+    dest = origin if round_trip else geocode(p["dest"])
+    corridor = num(p.get("corridor"), 8)
+    cons = num(p.get("consumption"), 8.5)
+    vot = num(p.get("vot"), 30)
+    fuel = p.get("fuel") or "91"
+    tank, have = num(p.get("tank")), num(p.get("have"))
+    reserve = num(p.get("reserve"), 5)
+    litres = max(1.0, tank - have) if tank is not None and have is not None else num(p.get("litres"), 40)
+    reach_km = max(0.0, (have - reserve) / cons * 100) if have is not None else None
+
+    poly = [origin] if round_trip else downsample(route_polyline(origin, dest, osrm))
+    stations = (load_file(p["stations"]) if p.get("stations")
+                else fetch_petrolspy(poly, corridor, bool(p.get("debug"))))
+
+    cands = []
+    for s in stations:
+        got = price_for(s, fuel, num(p.get("max_age"), 7))
+        if got is None:
+            continue
+        off = dist_to_polyline((s["lat"], s["lng"]), poly)
+        if off <= corridor:
+            cands.append({**s, "price": got[0], "updated": got[1], "off_km": off})
+    if not cands:
+        raise FuelError("no stations with a fresh price for that fuel near the route")
+
+    for c in cands:  # crude pre-filter keeps the OSRM table request small
+        c["crude"] = litres * c["price"] / 100 + (2 * c["off_km"] * 1.3) / 50 * vot
+    cands = sorted(cands, key=lambda c: c["crude"])[:40]
+
+    extras = detours(origin, dest, cands, osrm)
+    cands = [{**c, "extra_s": e[0], "extra_km": e[1], "to_km": e[2]} for c, e in zip(cands, extras) if e]
+    if reach_km is not None:
+        ok = [c for c in cands if c["to_km"] <= reach_km]
+        if not ok:
+            raise FuelError(f"nothing reachable: ~{reach_km:.0f} km of range left after a "
+                            f"{reserve:g} L reserve. Stop at the nearest station.")
+        cands = ok
+    ref = rank(cands, litres, vot, cons)
+
+    now = time.time()
+    results = [{
+        "name": c["name"], "brand": c["brand"], "lat": c["lat"], "lng": c["lng"],
+        "price": round(c["price"], 1), "extra_min": round(c["extra_s"] / 60, 1),
+        "extra_km": round(c["extra_km"], 1), "to_km": round(c["to_km"], 1),
+        "total": round(c["total"], 2), "saving": round(c["saving"], 2),
+        "age_days": round((now - c["updated"] / 1000) / 86400, 1) if c["updated"] else None,
+    } for c in cands[:int(num(p.get("top"), 5))]]
+    return {"origin": origin, "dest": dest, "round_trip": round_trip, "litres": litres,
+            "median_price": round(ref, 1), "considered": len(cands), "results": results,
+            "reach_km": None if reach_km is None else round(reach_km)}
+
+
+# ---------- web UI ----------
+
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f766e"><title>fuelroute</title>
+<style>
+:root{--bg:#f6f7f8;--card:#fff;--fg:#14181c;--mute:#5d6872;--acc:#0f766e;--line:#dde2e6}
+@media(prefers-color-scheme:dark){:root{--bg:#101315;--card:#1a1f22;--fg:#eceff1;--mute:#98a4ad;--acc:#2dd4bf;--line:#2c343a}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:12px;max-width:560px;margin:auto}
+h1{font-size:20px;margin:4px 0 12px}label{display:block;font-size:13px;color:var(--mute);margin:10px 0 3px}
+input,select,button{font:inherit;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.row{display:flex;gap:8px}.row>*{flex:1}.row .loc{flex:0 0 52px}
+button.go{background:var(--acc);color:#fff;border:0;font-weight:600;margin-top:14px;color:#06201d}
+details{margin-top:12px}summary{color:var(--mute);cursor:pointer}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
+.card.best{border-color:var(--acc);border-width:2px}.t{display:flex;justify-content:space-between;gap:8px}
+.p{font-size:22px;font-weight:700}.m{color:var(--mute);font-size:14px}.err{color:#d33;margin-top:12px}
+a.nav{display:inline-block;margin-top:8px;color:var(--acc);font-weight:600;text-decoration:none}
+</style></head><body><h1>⛽ fuelroute</h1>
+<label>From</label><div class="row"><input id="o" placeholder="Address or place"><button class="loc" id="me" type="button">📍</button></div>
+<label>To (blank = round trip from here)</label><input id="d" placeholder="Destination">
+<div class="row"><div><label>Fuel</label><select id="fuel"><option>91</option><option>95</option><option>98</option><option>diesel</option><option>e10</option><option>lpg</option></select></div>
+<div><label>Litres in tank now</label><input id="have" type="number" inputmode="decimal" placeholder="optional"></div></div>
+<details><summary>Car &amp; time settings (saved on this phone)</summary>
+<div class="row"><div><label>Tank size (L)</label><input id="tank" type="number" inputmode="decimal" value="50"></div>
+<div><label>Litres to buy*</label><input id="litres" type="number" inputmode="decimal" value="40"></div></div>
+<div class="row"><div><label>Your time ($/h)</label><input id="vot" type="number" inputmode="decimal" value="30"></div>
+<div><label>Car (L/100km)</label><input id="consumption" type="number" inputmode="decimal" value="8.5"></div></div>
+<div class="row"><div><label>Max km off route</label><input id="corridor" type="number" inputmode="decimal" value="8"></div>
+<div><label>Reserve (L)</label><input id="reserve" type="number" inputmode="decimal" value="5"></div></div>
+<p class="m">*Ignored when you enter litres in tank: it then fills to full and only suggests stops you can reach.</p></details>
+<button class="go" id="go">Find best stop</button><div id="out"></div>
+<script>
+const $=i=>document.getElementById(i),KEYS=["fuel","tank","litres","vot","consumption","corridor","reserve","o","d","have"];
+try{const s=JSON.parse(localStorage.fr||"{}");KEYS.forEach(k=>{if(s[k]!=null&&k!="have")$(k).value=s[k]})}catch(e){}
+$("me").onclick=()=>{$("me").textContent="…";navigator.geolocation.getCurrentPosition(
+ p=>{$("o").value=p.coords.latitude.toFixed(5)+","+p.coords.longitude.toFixed(5);$("me").textContent="📍"},
+ e=>{$("me").textContent="📍";alert("Location needs HTTPS and permission: "+e.message)},{enableHighAccuracy:true,timeout:10000})};
+$("go").onclick=async()=>{
+ const out=$("out");const s={};KEYS.forEach(k=>s[k]=$(k).value);try{localStorage.fr=JSON.stringify(s)}catch(e){}
+ if(!s.o){out.innerHTML='<p class="err">Enter a starting point.</p>';return}
+ const q=new URLSearchParams({origin:s.o,dest:s.d,fuel:s.fuel,vot:s.vot,consumption:s.consumption,corridor:s.corridor,reserve:s.reserve,litres:s.litres});
+ if(s.have!==""){q.set("have",s.have);q.set("tank",s.tank)}
+ out.innerHTML='<p class="m">Searching… (first search on a new area can take ~20s)</p>';
+ try{const r=await fetch("/api/search?"+q);const j=await r.json();
+  if(j.error){out.innerHTML='<p class="err">'+j.error+'</p>';return}
+  const dest=j.round_trip?j.origin:j.dest;
+  out.innerHTML='<p class="m">'+j.litres.toFixed(0)+' L · median nearby '+j.median_price+' c/L'+(j.reach_km!=null?' · range ~'+j.reach_km+' km':'')+'</p>'+
+  j.results.map((r,i)=>{
+   const url="https://www.google.com/maps/dir/?api=1&origin="+j.origin+"&destination="+dest+"&waypoints="+r.lat+","+r.lng+"&travelmode=driving";
+   const old=r.age_days!=null&&r.age_days>2?' · price '+r.age_days+' d old':'';
+   return '<div class="card'+(i?'':' best')+'"><div class="t"><div><b>'+(r.brand+' '+r.name).trim()+'</b><div class="m">+'+r.extra_min+' min · +'+r.extra_km+' km · '+r.to_km+' km away'+old+'</div></div>'+
+   '<div style="text-align:right"><div class="p">'+r.price+'</div><div class="m">c/L</div></div></div>'+
+   '<div class="m">Total $'+r.total.toFixed(2)+' · saves $'+r.saving.toFixed(2)+' vs median</div><a class="nav" href="'+url+'">Navigate →</a></div>'}).join("")
+ }catch(e){out.innerHTML='<p class="err">Could not reach the server.</p>'}};
+</script></body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, body, ctype):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):  # noqa: N802
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/":
+            return self._send(200, PAGE, "text/html; charset=utf-8")
+        if u.path != "/api/search":
+            return self._send(404, "not found", "text/plain")
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        q.pop("osrm", None)
+        q.pop("stations", None)  # never let web clients point at server files
+        try:
+            return self._send(200, json.dumps(search(q)), "application/json")
+        except (FuelError, ValueError) as e:
+            return self._send(400, json.dumps({"error": str(e)}), "application/json")
+        except Exception as e:  # noqa: BLE001
+            return self._send(500, json.dumps({"error": f"server error: {e}"}), "application/json")
+
+
+def serve(host, port):
+    print(f"fuelroute listening on http://{host}:{port}", file=sys.stderr)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
+
+
+# ---------- CLI ----------
+
+def cli(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("origin", help='address or "lat,lng"')
+    ap.add_argument("dest", nargs="?", help="omit for a round trip from origin")
+    ap.add_argument("-f", "--fuel", default="91", help="91, 95, 98, diesel, e10, lpg")
+    ap.add_argument("-l", "--litres", type=float, default=40, help="litres to buy (default 40)")
+    ap.add_argument("--tank", type=float, help="tank size, L")
+    ap.add_argument("--have", type=float, help="litres in tank now: fills to full, limits to reachable stops")
+    ap.add_argument("--reserve", type=float, default=5, help="litres you refuse to dip below (default 5)")
+    ap.add_argument("--vot", type=float, default=30, help="value of your time, $/hour (default 30)")
+    ap.add_argument("--consumption", type=float, default=8.5, help="car L/100km (default 8.5)")
+    ap.add_argument("--corridor", type=float, default=8, help="max km off route (default 8)")
+    ap.add_argument("--max-age", dest="max_age", type=float, default=7, help="ignore prices older than N days")
+    ap.add_argument("--top", type=int, default=5)
+    ap.add_argument("--stations", help="JSON file of stations instead of the PetrolSpy feed")
+    ap.add_argument("--osrm", default=OSRM)
+    ap.add_argument("--debug", action="store_true", help="print a sample of the raw feed to stderr")
+    a = ap.parse_args(argv)
+    r = search({k: v for k, v in vars(a).items() if v is not None})
+    print(f"\n{r['litres']:g} L of {a.fuel} | time ${a.vot:g}/h | median nearby {r['median_price']} c/L"
+          + (f" | range ~{r['reach_km']} km" if r["reach_km"] is not None else "") + "\n")
+    print(f"{'#':<2} {'station':<32} {'c/L':>6} {'+min':>5} {'+km':>5} {'total $':>8} {'saves $':>8}")
+    for i, c in enumerate(r["results"], 1):
+        label = f"{c['brand']} {c['name']}".strip()[:32]
+        print(f"{i:<2} {label:<32} {c['price']:>6.1f} {c['extra_min']:>5.1f} {c['extra_km']:>5.1f} "
+              f"{c['total']:>8.2f} {c['saving']:>8.2f}")
+    b = r["results"][0]
+    print(f"\nbest: {b['brand']} {b['name']}  https://www.google.com/maps/dir/?api=1"
+          f"&destination={b['lat']},{b['lng']}")
+
+
+def main():
+    try:
+        if len(sys.argv) > 1 and sys.argv[1] == "serve":
+            ap = argparse.ArgumentParser(prog="fuelroute serve")
+            ap.add_argument("--host", default="127.0.0.1")
+            ap.add_argument("--port", type=int, default=8787)
+            a = ap.parse_args(sys.argv[2:])
+            serve(a.host, a.port)
+        else:
+            cli(sys.argv[1:])
+    except FuelError as e:
+        sys.exit(str(e))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

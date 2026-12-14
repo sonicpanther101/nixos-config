@@ -19,6 +19,7 @@
 #   Lidarr       http://<lanIp>:8686/
 #   Shelfmark    http://<lanIp>:8084/   (books + audiobooks, searches through Prowlarr)
 #   Forgejo      https://git.<domain> only (tunnel, see STEP 9)
+#   fuelroute    https://<server>.<tailnet>.ts.net (Tailscale only, see STEP 17)
 #
 # From outside the house everything goes through the Cloudflare Tunnel, and the
 # remote desktop (Sunshine/Moonlight) goes through Tailscale. See the server
@@ -32,7 +33,7 @@
 # belong to a single service live at the top of that service's file:
 #   STEP 4 kiwix.nix | 5, 6 nextcloud.nix | 7, 8, 12 remote-access.nix
 #   STEP 9, 13 forgejo.nix | 10 jellyfin.nix | 11 disk-health.nix | 14, 15 music-pipeline.nix
-#   STEP 16 soularr.nix
+#   STEP 16 soularr.nix | 17 fuelroute.nix
 #
 # STEP 1 — Create the secrets directory and the files the services read:
 #   sudo mkdir -p -m 700 /var/lib/server-secrets
@@ -71,6 +72,7 @@ in {
     ./disk-health.nix
     ./remote-access.nix
     ./bandwidth.nix
+    ./fuelroute.nix
   ];
 
   config = lib.mkIf config.my.isServer {
