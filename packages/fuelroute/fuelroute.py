@@ -3,13 +3,14 @@
 
     fuelroute "Hamilton" "Taupo"                 # best stop on the way
     fuelroute "Hamilton"                         # one location: round trip
-    fuelroute -37.78,175.28 Taupo -f diesel --tank 55 --have 12 --vot 45
+    fuelroute -37.78,175.28 Taupo -f diesel --tank 40 --have 10 --vot 45
     fuelroute serve --host 0.0.0.0 --port 8787   # phone-friendly web page
 
 Stdlib only. Geocoding: Nominatim. Routing: OSRM. Prices: PetrolSpy map feed
 (crowdsourced, covers NZ) or your own JSON file via --stations.
 """
 import argparse
+import gzip
 import json
 import math
 import re
@@ -25,6 +26,8 @@ UA = "fuelroute/0.2 (personal use)"
 PETROLSPY_BOX = "https://petrolspy.com.au/webservice-1/station/box"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OSRM = "https://router.project-osrm.org"
+PHOTON = "https://photon.komoot.io/api/"
+NZ_BBOX = "166.0,-47.5,178.7,-34.0"  # minLon,minLat,maxLon,maxLat
 FUELS = {"91": "U91", "95": "U95", "98": "U98", "diesel": "DIESEL", "e10": "E10", "lpg": "LPG"}
 KM_PER_DEG = 111.195
 CELL = 0.2  # degrees; price feed is fetched in fixed cells so they can be cached and shared
@@ -33,6 +36,7 @@ MAX_CELLS = 120
 
 _tiles = {}
 _geo = {}
+_sug = {}
 _lock = threading.Lock()
 
 
@@ -46,9 +50,13 @@ def get_json(url, retries=3):
     last = None
     for i in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+                raw = r.read()
+            if raw[:2] == b"\x1f\x8b":  # some servers gzip even when not asked to
+                raw = gzip.decompress(raw)
+            return json.loads(raw.decode("utf-8"))
         except Exception as e:  # noqa: BLE001
             last = e
             time.sleep(1 + i)
@@ -76,6 +84,55 @@ def geocode(text):
     time.sleep(1)  # Nominatim policy: max 1 req/s
     _geo[key] = (float(res[0]["lat"]), float(res[0]["lon"]))
     return _geo[key]
+
+
+def suggest(q, lat=None, lon=None):
+    """Address autocomplete (Photon, OpenStreetMap data), biased towards the user's position.
+
+    Photon already favours results near lat/lon. On top of that, results are re-ranked by
+    rank + km/50, so a hit 50 km away has to beat a nearby one by a whole place in the
+    list. The distance from the user is returned so the page can show it.
+    """
+    q = q.strip()
+    if len(q) < 3:
+        return []
+    near = lat is not None and lon is not None
+    key = (q.lower(), round(lat, 2) if near else None, round(lon, 2) if near else None)
+    hit = _sug.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    params = {"q": q, "limit": 10, "lang": "en", "bbox": NZ_BBOX}
+    if near:
+        params.update(lat=lat, lon=lon)
+    data = get_json(f"{PHOTON}?{urllib.parse.urlencode(params)}")
+    scored, seen = [], set()
+    for rank, f in enumerate(data.get("features") or []):
+        pr = f.get("properties") or {}
+        if pr.get("countrycode") not in (None, "NZ"):
+            continue
+        lng_, lat_ = f["geometry"]["coordinates"][:2]
+        street = " ".join(x for x in (pr.get("housenumber"), pr.get("street")) if x)
+        head = pr.get("name") or street
+        parts = [head, street if pr.get("name") and street != head else None,
+                 pr.get("suburb") or pr.get("district"), pr.get("city") or pr.get("county"),
+                 pr.get("state")]
+        out_parts = []
+        for x in parts:
+            if x and (not out_parts or out_parts[-1] != x):
+                out_parts.append(x)
+        label = ", ".join(out_parts[:4])
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        km = haversine((lat, lon), (lat_, lng_)) if near else None
+        scored.append((rank + (km / 50 if km is not None else 0),
+                       {"label": label, "lat": round(lat_, 5), "lng": round(lng_, 5),
+                        "km": None if km is None else round(km, 1)}))
+    out = [r for _, r in sorted(scored, key=lambda t: t[0])][:6]
+    if len(_sug) > 500:
+        _sug.clear()
+    _sug[key] = (time.time(), out)
+    return out
 
 
 # ---------- geometry ----------
@@ -257,12 +314,12 @@ def search(p):
     round_trip = not p.get("dest")
     dest = origin if round_trip else geocode(p["dest"])
     corridor = num(p.get("corridor"), 8)
-    cons = num(p.get("consumption"), 8.5)
+    cons = num(p.get("consumption"), 5.5)
     vot = num(p.get("vot"), 30)
     fuel = p.get("fuel") or "91"
     tank, have = num(p.get("tank")), num(p.get("have"))
     reserve = num(p.get("reserve"), 5)
-    litres = max(1.0, tank - have) if tank is not None and have is not None else num(p.get("litres"), 40)
+    litres = max(1.0, tank - have) if tank is not None and have is not None else num(p.get("litres"), 30)
     reach_km = max(0.0, (have - reserve) / cons * 100) if have is not None else None
 
     poly = [origin] if round_trip else downsample(route_polyline(origin, dest, osrm))
@@ -319,48 +376,70 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 h1{font-size:20px;margin:4px 0 12px}label{display:block;font-size:13px;color:var(--mute);margin:10px 0 3px}
 input,select,button{font:inherit;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .row{display:flex;gap:8px}.row>*{flex:1}.row .loc{flex:0 0 52px}
-button.go{background:var(--acc);color:#fff;border:0;font-weight:600;margin-top:14px;color:#06201d}
+.ac{position:relative}.sug{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-top:2px;max-height:280px;overflow:auto;display:none;box-shadow:0 6px 20px rgba(0,0,0,.18)}
+.sug button{display:flex;justify-content:space-between;gap:10px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
+.sug button:last-child{border-bottom:0}.sug small{color:var(--mute);white-space:nowrap}
+button.go{background:var(--acc);color:#06201d;border:0;font-weight:600;margin-top:14px}
 details{margin-top:12px}summary{color:var(--mute);cursor:pointer}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
 .card.best{border-color:var(--acc);border-width:2px}.t{display:flex;justify-content:space-between;gap:8px}
 .p{font-size:22px;font-weight:700}.m{color:var(--mute);font-size:14px}.err{color:#d33;margin-top:12px}
 a.nav{display:inline-block;margin-top:8px;color:var(--acc);font-weight:600;text-decoration:none}
 </style></head><body><h1>⛽ fuelroute</h1>
-<label>From</label><div class="row"><input id="o" placeholder="Address or place"><button class="loc" id="me" type="button">📍</button></div>
-<label>To (blank = round trip from here)</label><input id="d" placeholder="Destination">
+<label>From</label><div class="row"><div class="ac"><input id="o" placeholder="Address or place" autocomplete="off"><div class="sug" id="so"></div></div><button class="loc" id="me" type="button">📍</button></div>
+<label>To (blank = round trip from here)</label><div class="ac"><input id="d" placeholder="Destination" autocomplete="off"><div class="sug" id="sd"></div></div>
 <div class="row"><div><label>Fuel</label><select id="fuel"><option>91</option><option>95</option><option>98</option><option>diesel</option><option>e10</option><option>lpg</option></select></div>
 <div><label>Litres in tank now</label><input id="have" type="number" inputmode="decimal" placeholder="optional"></div></div>
 <details><summary>Car &amp; time settings (saved on this phone)</summary>
-<div class="row"><div><label>Tank size (L)</label><input id="tank" type="number" inputmode="decimal" value="50"></div>
-<div><label>Litres to buy*</label><input id="litres" type="number" inputmode="decimal" value="40"></div></div>
+<div class="row"><div><label>Tank size (L)</label><input id="tank" type="number" inputmode="decimal" value="40"></div>
+<div><label>Litres to buy*</label><input id="litres" type="number" inputmode="decimal" value="30"></div></div>
 <div class="row"><div><label>Your time ($/h)</label><input id="vot" type="number" inputmode="decimal" value="30"></div>
-<div><label>Car (L/100km)</label><input id="consumption" type="number" inputmode="decimal" value="8.5"></div></div>
+<div><label>Car (L/100km)</label><input id="consumption" type="number" inputmode="decimal" value="5.5"></div></div>
 <div class="row"><div><label>Max km off route</label><input id="corridor" type="number" inputmode="decimal" value="8"></div>
 <div><label>Reserve (L)</label><input id="reserve" type="number" inputmode="decimal" value="5"></div></div>
 <p class="m">*Ignored when you enter litres in tank: it then fills to full and only suggests stops you can reach.</p></details>
 <button class="go" id="go">Find best stop</button><div id="out"></div>
 <script>
-const $=i=>document.getElementById(i),KEYS=["fuel","tank","litres","vot","consumption","corridor","reserve","o","d","have"];
-try{const s=JSON.parse(localStorage.fr||"{}");KEYS.forEach(k=>{if(s[k]!=null&&k!="have")$(k).value=s[k]})}catch(e){}
-$("me").onclick=()=>{$("me").textContent="…";navigator.geolocation.getCurrentPosition(
- p=>{$("o").value=p.coords.latitude.toFixed(5)+","+p.coords.longitude.toFixed(5);$("me").textContent="📍"},
- e=>{$("me").textContent="📍";alert("Location needs HTTPS and permission: "+e.message)},{enableHighAccuracy:true,timeout:10000})};
-$("go").onclick=async()=>{
- const out=$("out");const s={};KEYS.forEach(k=>s[k]=$(k).value);try{localStorage.fr=JSON.stringify(s)}catch(e){}
- if(!s.o){out.innerHTML='<p class="err">Enter a starting point.</p>';return}
- const q=new URLSearchParams({origin:s.o,dest:s.d,fuel:s.fuel,vot:s.vot,consumption:s.consumption,corridor:s.corridor,reserve:s.reserve,litres:s.litres});
- if(s.have!==""){q.set("have",s.have);q.set("tank",s.tank)}
+const $=i=>document.getElementById(i),SET=["fuel","tank","litres","vot","consumption","corridor","reserve"];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+try{const s=JSON.parse(localStorage.fr2||"{}");SET.forEach(k=>{if(s[k]!=null)$(k).value=s[k]})}catch(e){}
+let here=null;try{here=JSON.parse(localStorage.frpos||"null")}catch(e){}
+function pos(hi,ok,bad){navigator.geolocation.getCurrentPosition(p=>{here={lat:p.coords.latitude,lon:p.coords.longitude};
+ try{localStorage.frpos=JSON.stringify(here)}catch(e){}ok(p)},bad,{enableHighAccuracy:hi,timeout:10000,maximumAge:hi?0:600000})}
+$("me").onclick=()=>{$("me").textContent="…";pos(true,p=>{const f=$("o");f.value="My location";
+ f.dataset.ll=p.coords.latitude.toFixed(5)+","+p.coords.longitude.toFixed(5);$("me").textContent="📍"},
+ e=>{$("me").textContent="📍";alert("Location needs HTTPS and permission: "+e.message)})};
+function ac(id,box){const f=$(id),b=$(box);let t,ctl;
+ f.addEventListener("input",()=>{delete f.dataset.ll;clearTimeout(t);const q=f.value.trim();
+  if(q.length<3){b.style.display="none";return}
+  t=setTimeout(async()=>{ctl&&ctl.abort();ctl=new AbortController();
+   const u=new URLSearchParams({q});if(here){u.set("lat",here.lat);u.set("lon",here.lon)}
+   try{const j=await(await fetch("/api/suggest?"+u,{signal:ctl.signal})).json();b.innerHTML="";
+    (j.results||[]).forEach(r=>{const x=document.createElement("button");x.type="button";
+     const a=document.createElement("span");a.textContent=r.label;
+     const k=document.createElement("small");k.textContent=r.km==null?"":(r.km<10?r.km.toFixed(1):Math.round(r.km))+" km";
+     x.append(a,k);
+     x.addEventListener("pointerdown",e=>{e.preventDefault();f.value=r.label;f.dataset.ll=r.lat+","+r.lng;b.style.display="none"});
+     b.append(x)});
+    b.style.display=b.children.length?"block":"none"}catch(e){}},300)});
+ f.addEventListener("focus",()=>{if(!here&&navigator.geolocation)pos(false,()=>{},()=>{})});
+ f.addEventListener("blur",()=>setTimeout(()=>{b.style.display="none"},150))}
+ac("o","so");ac("d","sd");
+$("go").onclick=async()=>{const out=$("out");
+ const s={};SET.forEach(k=>s[k]=$(k).value);try{localStorage.fr2=JSON.stringify(s)}catch(e){}
+ const o=$("o").dataset.ll||$("o").value.trim(),d=$("d").dataset.ll||$("d").value.trim(),have=$("have").value;
+ if(!o){out.innerHTML='<p class="err">Enter a starting point.</p>';return}
+ const q=new URLSearchParams({origin:o,dest:d,fuel:s.fuel,vot:s.vot,consumption:s.consumption,corridor:s.corridor,reserve:s.reserve,litres:s.litres});
+ if(have!==""){q.set("have",have);q.set("tank",s.tank)}
  out.innerHTML='<p class="m">Searching… (first search on a new area can take ~20s)</p>';
  try{const r=await fetch("/api/search?"+q);const j=await r.json();
-  if(j.error){out.innerHTML='<p class="err">'+j.error+'</p>';return}
+  if(j.error){out.innerHTML=`<p class="err">${esc(j.error)}</p>`;return}
   const dest=j.round_trip?j.origin:j.dest;
-  out.innerHTML='<p class="m">'+j.litres.toFixed(0)+' L · median nearby '+j.median_price+' c/L'+(j.reach_km!=null?' · range ~'+j.reach_km+' km':'')+'</p>'+
+  out.innerHTML=`<p class="m">${j.litres.toFixed(0)} L · median nearby ${j.median_price} c/L${j.reach_km!=null?` · range ~${j.reach_km} km`:""}</p>`+
   j.results.map((r,i)=>{
-   const url="https://www.google.com/maps/dir/?api=1&origin="+j.origin+"&destination="+dest+"&waypoints="+r.lat+","+r.lng+"&travelmode=driving";
-   const old=r.age_days!=null&&r.age_days>2?' · price '+r.age_days+' d old':'';
-   return '<div class="card'+(i?'':' best')+'"><div class="t"><div><b>'+(r.brand+' '+r.name).trim()+'</b><div class="m">+'+r.extra_min+' min · +'+r.extra_km+' km · '+r.to_km+' km away'+old+'</div></div>'+
-   '<div style="text-align:right"><div class="p">'+r.price+'</div><div class="m">c/L</div></div></div>'+
-   '<div class="m">Total $'+r.total.toFixed(2)+' · saves $'+r.saving.toFixed(2)+' vs median</div><a class="nav" href="'+url+'">Navigate →</a></div>'}).join("")
+   const url=`https://www.google.com/maps/dir/?api=1&origin=${j.origin}&destination=${dest}&waypoints=${r.lat},${r.lng}&travelmode=driving`;
+   const old=r.age_days!=null&&r.age_days>2?` · price ${r.age_days} d old`:"";
+   return `<div class="card${i?"":" best"}"><div class="t"><div><b>${esc((r.brand+" "+r.name).trim())}</b><div class="m">+${r.extra_min} min · +${r.extra_km} km · ${r.to_km} km away${old}</div></div><div style="text-align:right"><div class="p">${r.price}</div><div class="m">c/L</div></div></div><div class="m">Total $${r.total.toFixed(2)} · saves $${r.saving.toFixed(2)} vs median</div><a class="nav" href="${url}">Navigate →</a></div>`}).join("")
  }catch(e){out.innerHTML='<p class="err">Could not reach the server.</p>'}};
 </script></body></html>"""
 
@@ -378,9 +457,15 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/":
             return self._send(200, PAGE, "text/html; charset=utf-8")
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if u.path == "/api/suggest":
+            try:
+                res = suggest(q.get("q", ""), num(q.get("lat")), num(q.get("lon")))
+                return self._send(200, json.dumps({"results": res}), "application/json")
+            except (FuelError, ValueError) as e:
+                return self._send(200, json.dumps({"results": [], "error": str(e)}), "application/json")
         if u.path != "/api/search":
             return self._send(404, "not found", "text/plain")
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         q.pop("osrm", None)
         q.pop("stations", None)  # never let web clients point at server files
         try:
@@ -403,12 +488,12 @@ def cli(argv):
     ap.add_argument("origin", help='address or "lat,lng"')
     ap.add_argument("dest", nargs="?", help="omit for a round trip from origin")
     ap.add_argument("-f", "--fuel", default="91", help="91, 95, 98, diesel, e10, lpg")
-    ap.add_argument("-l", "--litres", type=float, default=40, help="litres to buy (default 40)")
+    ap.add_argument("-l", "--litres", type=float, default=30, help="litres to buy (default 30)")
     ap.add_argument("--tank", type=float, help="tank size, L")
     ap.add_argument("--have", type=float, help="litres in tank now: fills to full, limits to reachable stops")
     ap.add_argument("--reserve", type=float, default=5, help="litres you refuse to dip below (default 5)")
     ap.add_argument("--vot", type=float, default=30, help="value of your time, $/hour (default 30)")
-    ap.add_argument("--consumption", type=float, default=8.5, help="car L/100km (default 8.5)")
+    ap.add_argument("--consumption", type=float, default=5.5, help="car L/100km (default 5.5)")
     ap.add_argument("--corridor", type=float, default=8, help="max km off route (default 8)")
     ap.add_argument("--max-age", dest="max_age", type=float, default=7, help="ignore prices older than N days")
     ap.add_argument("--top", type=int, default=5)

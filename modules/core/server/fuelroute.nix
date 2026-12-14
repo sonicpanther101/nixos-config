@@ -25,7 +25,7 @@
 # On the server itself (or over SSH):
 #   fuelroute Hamilton Taupo                      best stop on the way
 #   fuelroute Hamilton                            one place: best stop for a round trip
-#   fuelroute Hamilton Taupo -f diesel --tank 55 --have 12 --vot 45
+#   fuelroute Hamilton Taupo -f diesel --tank 40 --have 10 --vot 45
 #   fuelroute --help                              every option
 #   fuelroute Hamilton Taupo --debug              prints a sample of the raw price feed
 #   journalctl -u fuelroute -f                    what the web page is doing
