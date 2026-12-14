@@ -19,7 +19,7 @@
 #   Lidarr       http://<lanIp>:8686/
 #   Shelfmark    http://<lanIp>:8084/   (books + audiobooks, searches through Prowlarr)
 #   Forgejo      https://git.<domain> only (tunnel, see STEP 9)
-#   fuelroute    https://<server>.<tailnet>.ts.net (Tailscale only, see STEP 17)
+#   fuelroute    https://fuelroute.<domain> only (tunnel, see STEP 17)
 #
 # From outside the house everything goes through the Cloudflare Tunnel, and the
 # remote desktop (Sunshine/Moonlight) goes through Tailscale. See the server

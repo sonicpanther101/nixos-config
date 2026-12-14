@@ -7,19 +7,20 @@
 # and receives a few kB. The web page listens on this machine only (127.0.0.1:8787),
 # so nothing is exposed until STEP 17.
 #
-# STEP 17 — Open it from your phone (one-time, after the rebuild):
-#   a. Tailscale admin console > DNS: make sure MagicDNS and HTTPS Certificates are on.
-#   b. On the server:
-#        sudo tailscale serve --bg 8787
-#      It keeps running across reboots. `tailscale serve status` prints the address,
-#      which looks like https://<server>.<tailnet>.ts.net
-#   c. On the phone, with Tailscale connected, open that address and choose
-#      "Add to Home screen". HTTPS matters: the phone only allows the 📍 location
-#      button on https pages.
-#   Only your own Tailscale devices can reach it. To use it without Tailscale, publish
-#   it through the Cloudflare Tunnel like STEP 12 (fuelroute.<domain> -> HTTP
-#   localhost:8787), and put a Cloudflare Access policy on it first, since otherwise
-#   anyone could make your server do searches.
+# STEP 17 — Publish it through the Cloudflare Tunnel (Cloudflare dashboard, no rebuild,
+# same idea as STEP 12):
+#   a. FIRST protect it: Zero Trust > Access > Applications > Add > Self-hosted for
+#      fuelroute.<domain>, with a policy that allows only your email. Without this,
+#      anyone who finds the address could make your server run searches. In the
+#      application's settings, set the session duration to a month or so, so your
+#      phone doesn't ask you to log in every time.
+#   b. Then publish it: Zero Trust > Networks > Tunnels > your tunnel > Published
+#      application routes > add fuelroute.<domain> -> HTTP localhost:8787.
+#   c. On the phone, open https://fuelroute.<domain>, log in with the emailed code once,
+#      then choose "Add to Home screen". HTTPS matters: the phone only allows the 📍
+#      location button on https pages.
+#   (Tailscale also works instead: `sudo tailscale serve --bg 8787` gives a private
+#   https://<server>.<tailnet>.ts.net address.)
 #
 # On the server itself (or over SSH):
 #   fuelroute Hamilton Taupo                      best stop on the way
