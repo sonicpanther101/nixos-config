@@ -33,7 +33,7 @@
 { lib, config, pkgs-stable, ... }:
 let
   port = 8787;
-  fuelroute = pkgs-stable.callPackage ../../../packages/fuelroute.nix { };
+  fuelroute = pkgs-stable.callPackage ./packages/fuelroute.nix { };
 in {
   config = lib.mkIf config.my.isServer {
     environment.systemPackages = [ fuelroute ];

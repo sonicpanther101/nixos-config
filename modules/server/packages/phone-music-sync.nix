@@ -1,4 +1,4 @@
-# Phone music selection (STEP 15 in modules/core/server/music-pipeline.nix). The Python
+# Phone music selection (STEP 15 in modules/server/music-pipeline.nix). The Python
 # lives in ./phone-music-sync. budgetGb is the size of the phone copy, topShare how much of
 # it goes to the most played albums first (the rest, and anything left over, goes to the
 # newest albums). stateDir holds the lock shared by the hourly run and the 10-minute

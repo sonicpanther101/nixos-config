@@ -5,7 +5,7 @@
 # The `soularr` command is not stock Soularr: it starts soularr_gate.py (in
 # ./music-pipeline), which runs Soularr unchanged but checks every finished download with
 # flac_check.py first, so fake FLACs never reach Lidarr. Used by
-# modules/core/server/soularr.nix.
+# modules/server/soularr.nix.
 { lib, stdenvNoCC, python3, fetchFromGitHub, fetchPypi, makeWrapper, ffmpeg-headless }:
 
 let

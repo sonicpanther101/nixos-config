@@ -12,7 +12,6 @@
     ./gaming.nix
     ./wayland.nix
     ./nix-ld.nix
-    ./server
     ./vm
     
     # ─── Remote builds ───────────────────────────────────────────────────────

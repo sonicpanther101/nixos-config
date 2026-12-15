@@ -1,4 +1,4 @@
-# Copies the nightly Forgejo dump to the big drive (see STEP 9 in modules/core/server/forgejo.nix).
+# Copies the nightly Forgejo dump to the big drive (see STEP 9 in modules/server/forgejo.nix).
 { writeShellScript, rsync, findutils, username, dumpDir, backupDir }:
 
 writeShellScript "forgejo-dump-copy" ''

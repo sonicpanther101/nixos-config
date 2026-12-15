@@ -57,7 +57,7 @@ let
   # /var/lib/forgejo). Owned by you and closed to everyone else, because a dump holds
   # Forgejo's secrets and password hashes. Syncthing sends this folder to the desktop.
   forgejoBackupDir = "${dataDir}/backups/forgejo";
-  copyForgejoDump = pkgs-stable.callPackage ../../../packages/server-scripts/forgejo-dump-copy.nix {
+  copyForgejoDump = pkgs-stable.callPackage ./packages/server-scripts/forgejo-dump-copy.nix {
     inherit username;
     dumpDir = config.services.forgejo.dump.backupDir;
     backupDir = forgejoBackupDir;

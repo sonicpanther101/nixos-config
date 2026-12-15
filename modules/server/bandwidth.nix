@@ -31,7 +31,7 @@ let
   maxUpMbit = 40;
   minUpMbit = 10;
 
-  shaper = pkgs-stable.callPackage ../../../packages/bulk-shaper.nix {
+  shaper = pkgs-stable.callPackage ./packages/bulk-shaper.nix {
     iface = wanInterface;
     users = [ config.services.qbittorrent.user config.services.slskd.user ];
     inherit maxDownMbit minDownMbit maxUpMbit minUpMbit;

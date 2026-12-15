@@ -63,7 +63,7 @@
         };
       } // lib.optionalAttrs isServer {
         # Server only: the hard-linked, phone-sized copy of Music made by phone-music-sync
-        # (see STEP 15 in modules/core/server/music-pipeline.nix). Send & receive on purpose:
+        # (see STEP 15 in modules/server/music-pipeline.nix). Send & receive on purpose:
         # a track edited on the phone comes back here as a new file and phone-music-pull makes
         # it the library file. Nothing else the phone does can reach the library (deleting or
         # adding files there is undone by the next hourly run).
@@ -80,7 +80,7 @@
         };
 
         # This week's iPod nano MP3s, built on the server by ipod-weekly (STEP 16 in
-        # modules/core/server/music-pipeline.nix) and copied onto the iPod by `my-ipod-weekly`.
+        # modules/server/music-pipeline.nix) and copied onto the iPod by `my-ipod-weekly`.
         # Separate from ~/driveBig/IPod, the folder my-ipod uses for your own FLACs.
         "iPod Weekly" = {
           id = "ipod-weekly-w7p2d";

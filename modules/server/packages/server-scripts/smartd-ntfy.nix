@@ -1,6 +1,6 @@
 # smartd runs this as root when a drive reports a problem, with the details in
 # SMARTD_* variables. It sends a phone push through ntfy.sh to the topic in
-# ${secretsDir}/ntfy.env (STEP 11 in modules/core/server/disk-health.nix). It is
+# ${secretsDir}/ntfy.env (STEP 11 in modules/server/disk-health.nix). It is
 # also installed as `smartd-ntfy` so `sudo smartd-ntfy` sends a test message.
 # It always exits 0.
 { writeShellScriptBin, util-linux, curl, secretsDir }:

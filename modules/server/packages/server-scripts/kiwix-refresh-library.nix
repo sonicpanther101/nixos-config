@@ -1,5 +1,5 @@
 # Every .zim in ${zimDir} is added to the library file each time kiwix-serve
-# starts (runs as ExecStartPre, see modules/core/server/kiwix.nix).
+# starts (runs as ExecStartPre, see modules/server/kiwix.nix).
 { lib, writeShellScript, kiwixPackage, zimDir, libraryPath }:
 
 writeShellScript "kiwix-refresh-library" ''

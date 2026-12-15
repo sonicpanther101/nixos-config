@@ -1,4 +1,4 @@
-# Lidarr post-import hook (STEP 14 in modules/core/server/music-pipeline.nix). The Python
+# Lidarr post-import hook (STEP 14 in modules/server/music-pipeline.nix). The Python
 # files live in ./music-pipeline; this gives them a Python with the libraries they need
 # and ffmpeg for ReplayGain and the fake-FLAC check. The state dir (queue, log,
 # needs_attention.tsv) is shared with `music-fix`, see music-pipeline.nix.

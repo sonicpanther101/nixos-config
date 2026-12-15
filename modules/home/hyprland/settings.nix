@@ -142,7 +142,7 @@ let
         scale = 1;
       }
     ] else if host == "server" then [
-      # The headless output (EDID in modules/core/server/remote-access.nix). Explicit,
+      # The headless output (EDID in modules/server/remote-access.nix). Explicit,
       # because "preferred" on a connector with no real monitor was a low resolution.
       {
         output = hdmi1Desc;

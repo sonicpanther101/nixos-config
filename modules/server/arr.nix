@@ -14,7 +14,7 @@
 let
   inherit (import ./vars.nix) dataDir;
 
-  qbConfigure = pkgs-stable.callPackage ../../../packages/server-scripts/qbittorrent-configure.nix {
+  qbConfigure = pkgs-stable.callPackage ./packages/server-scripts/qbittorrent-configure.nix {
     confPath = "${config.services.qbittorrent.profileDir}/qBittorrent/config/qBittorrent.conf";
   };
 

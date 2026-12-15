@@ -1,4 +1,4 @@
-# `music-fix` (STEP 14 in modules/core/server/music-pipeline.nix): a small terminal menu that
+# `music-fix` (STEP 14 in modules/server/music-pipeline.nix): a small terminal menu that
 # steps through what the Lidarr hook could not finish by itself. The Python lives in
 # ./music-pipeline next to the hook. It can run Whisper (to time lyrics line by line) and the
 # local AI (translation, choosing between MusicBrainz releases) from the menu, so it carries

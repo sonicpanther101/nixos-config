@@ -25,7 +25,7 @@
 let
   inherit (import ./vars.nix) secretsDir;
 
-  smartdNotify = pkgs-stable.callPackage ../../../packages/server-scripts/smartd-ntfy.nix {
+  smartdNotify = pkgs-stable.callPackage ./packages/server-scripts/smartd-ntfy.nix {
     inherit secretsDir;
   };
 in {

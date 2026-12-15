@@ -4,8 +4,8 @@
 # plus remote access (Cloudflare Tunnel, Tailscale, headless Sunshine) and a bandwidth
 # limit that keeps qBittorrent and slskd from slowing down everyone else (bandwidth.nix)
 #
-# Only active when `my.isServer = true` (see hosts/server/default.nix), so it is
-# safe for every host to import it.
+# Imported only by the server host (see flake.nix), and still gated on
+# `my.isServer = true` (hosts/server/default.nix).
 #
 # Reachable on the local network at:
 #   Nextcloud    http://<lanIp>/        (port 80; use https://cloud.<domain> once the tunnel is up)

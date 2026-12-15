@@ -56,7 +56,7 @@
 let
   inherit (import ./vars.nix) dataDir slskdApiKey;
 
-  soularr = pkgs-stable.callPackage ../../../packages/soularr.nix { };
+  soularr = pkgs-stable.callPackage ./packages/soularr.nix { };
   downloads = config.services.slskd.settings.directories.downloads;
   lidarrConfigXml = "${config.services.lidarr.dataDir}/config.xml";
 

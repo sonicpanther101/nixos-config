@@ -574,12 +574,17 @@ sed -i "s/${CURRENT_USERNAME}/${username}/g" flake.nix
 if $isNewHost && ! grep -q "\./hosts/${HOST}\$" flake.nix; then
     echo -e "${INFO}Adding host ${GREEN}${HOST}${RESET} to flake.nix"
 
+    serverModule=""
+    if $isServer; then
+        serverModule=$'\n          ./modules/server'
+    fi
+
     hostBlock=$(mktemp)
     cat > "$hostBlock" << ENDOFNIX
       ${HOST} = nixpkgs-stable.lib.nixosSystem {
         inherit system;
         modules = [
-          ./hosts/${HOST}
+          ./hosts/${HOST}${serverModule}
           inputs.grub2-themes.nixosModules.default
           inputs.stylix.nixosModules.stylix
           inputs.nix-index-database.nixosModules.default

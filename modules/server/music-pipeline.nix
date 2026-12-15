@@ -158,7 +158,7 @@ let
   mbContact = "adam@${domain}";   # CHANGE ME to a real address: MusicBrainz requires one
   whisperCache = "/var/lib/lyrics-align/models";
 
-  fixMusicPerms = pkgs-stable.callPackage ../../../packages/server-scripts/music-permissions.nix {
+  fixMusicPerms = pkgs-stable.callPackage ./packages/server-scripts/music-permissions.nix {
     musicDir = "${dataDir}/Music";
   };
 
@@ -178,22 +178,22 @@ let
 
   # Not inside Lidarr's own folder (that one is private to the lidarr user): music-fix runs as you
   lidarrHookState = "/var/lib/music-pipeline";
-  lidarrHook = pkgs-stable.callPackage ../../../packages/lidarr-hook.nix {
+  lidarrHook = pkgs-stable.callPackage ./packages/lidarr-hook.nix {
     stateDir = lidarrHookState;
     lidarrDataDir = config.services.lidarr.dataDir;
     inherit mbContact ollamaModel;
   };
-  musicFix = pkgs-stable.callPackage ../../../packages/music-fix.nix {
+  musicFix = pkgs-stable.callPackage ./packages/music-fix.nix {
     stateDir = lidarrHookState;
     lidarrDataDir = config.services.lidarr.dataDir;
     inherit mbContact ollamaModel whisperCache;
     whisperModel = "medium";   # used when you pick Whisper from the menu; the nightly run uses small
   };
-  mbAutotag = pkgs-stable.callPackage ../../../packages/mb-autotag.nix {
+  mbAutotag = pkgs-stable.callPackage ./packages/mb-autotag.nix {
     stateDir = lidarrHookState;
     inherit mbContact ollamaModel;
   };
-  lyricsAlign = pkgs-stable.callPackage ../../../packages/lyrics-align.nix {
+  lyricsAlign = pkgs-stable.callPackage ./packages/lyrics-align.nix {
     stateDir = lidarrHookState;
     inherit whisperCache;
     whisperModel = "small";
@@ -207,7 +207,7 @@ let
       -exec ${pkgs-stable.coreutils}/bin/chmod u+rwx,g+rwxs {} +
   '';
 
-  phoneMusicSync = pkgs-stable.callPackage ../../../packages/phone-music-sync.nix {
+  phoneMusicSync = pkgs-stable.callPackage ./packages/phone-music-sync.nix {
     musicDir = "${dataDir}/Music";
     outDir = "${dataDir}/PhoneMusic";
     stateDir = "/var/lib/phone-music-sync";
@@ -216,7 +216,7 @@ let
     topShare = "0.6";   # share of it filled with the most played albums first
   };
 
-  ipodWeekly = pkgs-stable.callPackage ../../../packages/ipod-weekly.nix {
+  ipodWeekly = pkgs-stable.callPackage ./packages/ipod-weekly.nix {
     musicDir = "${dataDir}/Music";
     outDir = "${dataDir}/IPodWeekly";
     stateDir = "/var/lib/ipod-weekly";

@@ -1,4 +1,4 @@
-# `mb-autotag` (STEP 17 in modules/core/server/music-pipeline.nix): fixes album tags from
+# `mb-autotag` (STEP 17 in modules/server/music-pipeline.nix): fixes album tags from
 # MusicBrainz, with the local AI choosing between close candidates. The hook runs it on every
 # new album; this is the same code for the albums you already have (--sweep) and for undoing
 # (--undo). The Python lives in ./music-pipeline.

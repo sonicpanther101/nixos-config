@@ -13,7 +13,7 @@ let
   # Every .zim in ${dataDir}/kiwix is added to this library file each time the
   # service starts (ExecStartPre below).
   kiwixLibrary = "/var/lib/kiwix/library.xml";
-  refreshKiwixLibrary = pkgs-stable.callPackage ../../../packages/server-scripts/kiwix-refresh-library.nix {
+  refreshKiwixLibrary = pkgs-stable.callPackage ./packages/server-scripts/kiwix-refresh-library.nix {
     kiwixPackage = config.services.kiwix-serve.package;
     zimDir = "${dataDir}/kiwix";
     libraryPath = kiwixLibrary;

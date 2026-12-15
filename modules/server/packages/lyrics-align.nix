@@ -1,4 +1,4 @@
-# `lyrics-align` (STEP 17 in modules/core/server/music-pipeline.nix): times plain lyrics line by
+# `lyrics-align` (STEP 17 in modules/server/music-pipeline.nix): times plain lyrics line by
 # line with Whisper (faster-whisper on the CPU). Runs every night over the lyrics the hook
 # could only find untimed; by hand: `lyrics-align --print FILE` to preview, `--sweep ROOT`
 # for a whole library. The model is downloaded into whisperCache the first time it is used.

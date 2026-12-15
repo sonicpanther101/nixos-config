@@ -1,5 +1,5 @@
 # Keeps qBittorrent and slskd from crowding everyone else off the internet (see
-# modules/core/server/bandwidth.nix). The Python lives in ./bulk-shaper. Installed as
+# modules/server/bandwidth.nix). The Python lives in ./bulk-shaper. Installed as
 # `bulk-shaper`, so `bulk-shaper status` shows what it is doing right now and
 # `bulk-shaper history` lists the times somebody else was using the internet.
 # iface is the network card the internet comes in on, users are the accounts whose internet
