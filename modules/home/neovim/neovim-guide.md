@@ -61,7 +61,7 @@ Once you know \~6 operators and \~15 motions you know \~90 commands. That is why
         j
 ```
 
-`h` left, `j` down, `k` up, `l` right. They keep your hands on the home row. (The arrow keys work, but resist them.) Your relative line numbers exist so that vertical moves are countable: if the line you want shows `7` in the gutter, press `7j`. Combined with operators: `d7j`, `y4k`, `>5j`.
+`h` left, `j` down, `k` up, `l` right. They keep your hands on the home row. (The arrow keys work, but resist them.) Your relative line numbers exist so that vertical moves are countable: if the line you want shows `7` in the gutter, press `7j`. Combined with operators: `d7j`, `y4k`, `>5j`. With line wrap on (`<leader>w`, section 4), a bare `j` / `k` moves one *screen* line so wrapped text is not skipped, while a counted `5j` still moves 5 real lines **(your config)**.
 
 ### Motions worth learning in this order
 
@@ -217,11 +217,12 @@ A **buffer** is an open file. A **window** is a viewport on a buffer. A **tab** 
 | `:ls` | list buffers |
 | `<C-w>v` / `<C-w>s` | split vertically / horizontally. `<C-w>c` closes a split, `<C-w>o` keeps only this one. |
 | `<C-h/j/k/l>` | move between splits **(your config)** |
+| `<leader>w` | toggle line wrap for this window **(your config)**. Off by default; when on, lines break at word boundaries and keep their indent. |
 | `<leader>t` | open a terminal in a split **(your config)**. `<Esc><Esc>` returns to Normal mode in it. |
 
 **Autosave** is on **(your config)**: a file with a name is written 1 second after you leave Insert mode or change something in Normal mode. So `:w` is rarely needed, and you may never see the "unsaved changes" error. Unnamed scratch buffers and special buffers (terminals, Oil, Neogit) are not auto-saved. Focus loss (switching windows) also drops you out of Insert mode.
 
-Your options: relative + absolute line numbers, 2-space indent (4 for Python, C, C++, Rust), no line wrap, a ruler at column 120, 8 lines of scroll margin, mouse enabled.
+Your options: relative + absolute line numbers, 2-space indent (4 for Python, C, C++, Rust), no line wrap by default (`<leader>w` toggles it), a ruler at column 120, 8 lines of scroll margin, mouse enabled.
 
 ---
 
@@ -409,6 +410,7 @@ Language servers give you completion, go-to-definition, rename, diagnostics. Ena
 |---|---|
 | `]d` / `[d` | next / previous diagnostic, with a popup |
 | `<leader>xd` | show the full diagnostic message under the cursor |
+| `<leader>xl` | toggle showing the message on its own lines under the cursor line, instead of inline at the end |
 | `<leader>q` | put this buffer's diagnostics in the location list |
 | `<leader>sd` | search diagnostics with Telescope |
 | `<leader>xx` | Trouble: workspace diagnostics panel |
@@ -561,6 +563,8 @@ In markdown files, headings, code blocks, tables, checkboxes and links are drawn
 | `*` | n | highlight word without jumping |
 | `<Esc>` | n | clear search highlight |
 | `<C-h/j/k/l>` | n | move between splits |
+| `<leader>w` | n | toggle line wrap |
+| `j` / `k` | n, x | move by screen line (a counted `5j` still moves real lines) |
 | `<leader>bn/bp/bd` | n | next / previous / close buffer |
 | `J` / `K` | v | move selection down / up |
 | `<` / `>` | v | indent, keep selection |
@@ -579,7 +583,7 @@ In markdown files, headings, code blocks, tables, checkboxes and links are drawn
 **Harpoon**: `<leader>a` `<C-e>` `<C-1>`..`<C-4>` `<C-S-p>` `<C-S-n>`
 **Oil**: `<leader>e` `<leader>E`
 **Git**: `<leader>gg gl gc gP gB gD gH gX` plus `<leader>gs gr gb gd gp` and `]c [c`
-**Code**: `gd gD gr gI gt K <leader>cs rn ca cf ci` `]d [d` `<leader>xd q` `<leader>xx xb xs xq`
+**Code**: `gd gD gr gI gt K <leader>cs rn ca cf ci` `]d [d` `<leader>xd xl q` `<leader>xx xb xs xq`
 **Other**: `]t [t` `]f [f ]a [a` `<leader>xp xP`
 
 ---

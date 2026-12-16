@@ -42,6 +42,22 @@ map('n', '<leader>bd', '<cmd>bd<CR>',  { desc = 'Buffer: delete' })
 map('n', '<leader>bn', '<cmd>bn<CR>',  { desc = 'Buffer: next' })
 map('n', '<leader>bp', '<cmd>bp<CR>',  { desc = 'Buffer: prev' })
 
+-- ── Wrap toggle ──────────────────────────────────────────────────────────────
+-- TIP: wrap is off by default (see options.lua). <leader>w flips it for the
+-- current window. linebreak wraps at word boundaries and breakindent keeps the
+-- wrapped part aligned with the line's indent.
+map('n', '<leader>w', function()
+  vim.wo.wrap        = not vim.wo.wrap
+  vim.wo.linebreak   = vim.wo.wrap
+  vim.wo.breakindent = vim.wo.wrap
+  vim.notify('Wrap ' .. (vim.wo.wrap and 'on' or 'off'), vim.log.levels.INFO)
+end, { desc = 'Toggle line wrap' })
+
+-- With wrap on, j/k move by screen line instead of skipping the whole wrapped
+-- line. A count (5j) still moves by real lines, so relative numbers keep working.
+map({ 'n', 'x' }, 'j', "v:count == 0 ? 'gj' : 'j'", { expr = true })
+map({ 'n', 'x' }, 'k', "v:count == 0 ? 'gk' : 'k'", { expr = true })
+
 -- ── Window navigation ────────────────────────────────────────────────────────
 -- TIP: <C-w>v splits vertically, <C-w>s horizontally.
 -- These make moving between splits feel like Vim motions.
@@ -95,6 +111,17 @@ map('n', ']d', function()
 end, { desc = 'Diagnostic: next' })
 map('n', '<leader>ca', vim.lsp.buf.code_action, { desc = 'Code Action', silent = true })
 map('n', '<leader>xd', vim.diagnostic.open_float, { desc = 'Diagnostic: show message' })
+
+-- Toggle between the inline ● text at the end of the line and the full message
+-- drawn on its own lines under the cursor line.
+map('n', '<leader>xl', function()
+  local cfg = vim.diagnostic.config()
+  local lines_on = cfg.virtual_lines ~= nil and cfg.virtual_lines ~= false
+  vim.diagnostic.config({
+    virtual_lines = (not lines_on) and { current_line = true } or false,
+    virtual_text  = lines_on and { prefix = '●' } or false,
+  })
+end, { desc = 'Diagnostic: toggle message on its own lines' })
 map('n', '<leader>q', vim.diagnostic.setloclist,  { desc = 'Diagnostic: list all'    })
 
 -- ── Terminal ─────────────────────────────────────────────────────────────────
