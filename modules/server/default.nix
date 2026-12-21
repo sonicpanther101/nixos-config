@@ -106,5 +106,22 @@ in {
       # Backups: owner-only, since dumps contain secrets
       "d ${dataDir}/backups          0700 ${username} users -"
     ];
+
+    # ─── Sessions that outlive the SSH connection ────────────────────────────
+    # An SSH login lands in the tmux session "main", so whatever is running
+    # keeps going when the client closes or drops. Log in again to get it back.
+    programs = {
+      tmux = {
+        enable = true;
+        historyLimit = 50000;
+        extraConfig = "set -g mouse on";
+      };
+      # Detaching (Ctrl-b d) also logs out. If tmux fails to start, the plain shell stays.
+      zsh.interactiveShellInit = ''
+        if [[ -n $SSH_TTY && -z $TMUX ]]; then
+          tmux new-session -A -s main && exit
+        fi
+      '';
+    };
   };
 }
