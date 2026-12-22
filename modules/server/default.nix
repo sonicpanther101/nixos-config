@@ -110,6 +110,8 @@ in {
     # ─── Sessions that outlive the SSH connection ────────────────────────────
     # An SSH login lands in the tmux session "main", so whatever is running
     # keeps going when the client closes or drops. Log in again to get it back.
+    # `my-server <name>` opens (or resumes) a separate session called <name>, so
+    # several terminal windows can each show a different task.
     programs = {
       tmux = {
         enable = true;
@@ -118,14 +120,19 @@ in {
         extraConfig = ''
           set -g mouse on
 
+          # Bound in both key tables so it works whatever mode-keys is.
           # Scrolling (copy mode: mouse wheel, PageUp or Ctrl-b [).
           # K / J move 30 lines, the wheel moves 15 per notch (default 5).
           bind -T copy-mode-vi K send -N 30 -X scroll-up
           bind -T copy-mode-vi J send -N 30 -X scroll-down
           bind -T copy-mode-vi WheelUpPane select-pane \; send -N 15 -X scroll-up
           bind -T copy-mode-vi WheelDownPane select-pane \; send -N 15 -X scroll-down
+          bind -T copy-mode WheelUpPane select-pane \; send -N 15 -X scroll-up
+          bind -T copy-mode WheelDownPane select-pane \; send -N 15 -X scroll-down
           # Ctrl-b g, then a number: jump that many lines back from the bottom
           bind g command-prompt -p "lines back:" "copy-mode ; send -X goto-line %%"
+          # Ctrl-b r: reload this config in the running tmux
+          bind r source-file /etc/tmux.conf \; display "tmux config reloaded"
         '';
       };
       # Detaching (Ctrl-b d) also logs out. If tmux fails to start, the plain shell stays.
