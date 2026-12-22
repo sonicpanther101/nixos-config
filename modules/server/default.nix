@@ -113,8 +113,20 @@ in {
     programs = {
       tmux = {
         enable = true;
-        historyLimit = 50000;
-        extraConfig = "set -g mouse on";
+        historyLimit = 200000;
+        keyMode = "vi";
+        extraConfig = ''
+          set -g mouse on
+
+          # Scrolling (copy mode: mouse wheel, PageUp or Ctrl-b [).
+          # K / J move 30 lines, the wheel moves 15 per notch (default 5).
+          bind -T copy-mode-vi K send -N 30 -X scroll-up
+          bind -T copy-mode-vi J send -N 30 -X scroll-down
+          bind -T copy-mode-vi WheelUpPane select-pane \; send -N 15 -X scroll-up
+          bind -T copy-mode-vi WheelDownPane select-pane \; send -N 15 -X scroll-down
+          # Ctrl-b g, then a number: jump that many lines back from the bottom
+          bind g command-prompt -p "lines back:" "copy-mode ; send -X goto-line %%"
+        '';
       };
       # Detaching (Ctrl-b d) also logs out. If tmux fails to start, the plain shell stays.
       zsh.interactiveShellInit = ''
