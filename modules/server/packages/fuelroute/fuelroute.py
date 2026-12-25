@@ -26,7 +26,8 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 UA = "fuelroute/0.3 (personal use)"
-OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter")
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OSRM = "https://router.project-osrm.org"
 PHOTON = "https://photon.komoot.io/api/"
@@ -216,19 +217,28 @@ def overpass(query):
     hit = _osm.get(query)
     if hit and time.time() - hit[0] < OSM_TTL:
         return hit[1]
-    body, last = urllib.parse.urlencode({"data": query}).encode(), None
+    body, errors = urllib.parse.urlencode({"data": query}).encode(), []
     for url in OVERPASS:
+        host = urllib.parse.urlparse(url).hostname
         try:
             req = urllib.request.Request(url, data=body, headers={"User-Agent": UA, "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=60) as r:
-                elements = json.loads(r.read().decode("utf-8")).get("elements") or []
+                raw = r.read().decode("utf-8", "replace")
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                raise FuelError(f"not JSON: {' '.join(raw.split())[:100]!r}")
+            if data.get("remark") and not data.get("elements"):
+                raise FuelError(data["remark"][:100])
+            elements = data.get("elements") or []
             if len(_osm) > 50:
                 _osm.clear()
             _osm[query] = (time.time(), elements)
             return elements
         except Exception as e:  # noqa: BLE001
-            last = e
-    raise FuelError(f"could not load stations from OpenStreetMap ({last})")
+            errors.append(f"{host}: {e}")
+            print(f"overpass {host}: {e}", file=sys.stderr)
+    raise FuelError("could not load stations from OpenStreetMap (" + "; ".join(errors) + ")")
 
 
 def osm_stations(poly, corridor_km, fuel):
