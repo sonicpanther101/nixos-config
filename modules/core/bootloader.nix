@@ -31,7 +31,7 @@
     # Getting sleep to work
     kernelParams = [ "acpi_enforce_resources=lax" ] ++ lib.optionals config.my.hasNvidia [ "nvidia.NVreg_PreserveVideoMemoryAllocations=1" "usbcore.autosuspend=1" "amd_iommu=on" ];
 
-    kernelPackages = lib.mkIf config.my.hasNvidia pkgs-unstable.linuxPackages;
+    kernelPackages = lib.mkIf config.my.hasNvidia pkgs-unstable.linuxPackages_7_3;
 
     kernelPatches = lib.optionals (host == "laptop-1") [{
       name = "surface-trimmed-config";
