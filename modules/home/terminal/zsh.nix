@@ -1,4 +1,4 @@
-{ isDualBoot, lib, ...}:
+{ isDualBoot, lib, host, ...}: 
 let
   dualBootId = "0004";
 in {                              

@@ -37,7 +37,6 @@ in {
     "my-music-fix"
     "my-send"
     "my-receive"
-    "my-server"
   ] ++ lib.optionals isHighPower [
     "my-vm"
   ]);
