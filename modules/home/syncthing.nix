@@ -1,11 +1,27 @@
-{ username, host, isServer, config, lib, ... } : {
+{ username, host, isServer, config, lib, ... }:
+let
+  tailscaleIPs = {
+    "Phone" = "100.100.161.108";
+    "laptop-1" = "100.0.0.0";
+    "laptop-2" = "100.0.0.0";
+    "desktop" = "100.85.86.114";
+    "server" = "100.73.104.32";
+  };
+
+  withTailscale = devices:
+    lib.mapAttrs (name: dev:
+      dev // {
+        addresses = [ "tcp://${tailscaleIPs.${name}}:22000" ] ++ (dev.addresses or [ "dynamic" ]);
+    }
+  ) devices;
+in {
   services.syncthing = {
     enable = true;
     # Force Syncthing to listen on a port likely to be open
     guiAddress = "127.0.0.1:8384"; 
     settings = {
 
-      devices = {
+      devices = withTailscale {
         "Phone" = { id = "U3WDNWK-4BIUXM4-OS5SUHL-EZEFTWT-22NIYE6-QEZ6YS5-5WNR7QW-DYRUKAH"; };
         "laptop-1" = { id = "K4TFO23-BFIJIKI-YCZVGVJ-HLHAEY7-6QJ2WHP-3QN6WJ3-DX74NUX-JNIVLAP"; };
         "laptop-2" = { id = "HHDHHNC-TBXSLRH-3ZMQ5WW-VVKJ42V-GVRJG76-VNSVHO3-INIDR5X-OWHGIAX"; };
