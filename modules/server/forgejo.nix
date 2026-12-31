@@ -48,7 +48,7 @@
 #      Afterwards each repo in Forgejo has a push mirror (repo > Settings > Repository >
 #      Mirror settings) that pushes to GitHub on every commit and every 8 hours.
 #   The mirror token is stored inside Forgejo, so it is also in the STEP 9 dumps.
-{ lib, config, pkgs-stable, username, inputs, ... }:
+{ lib, config, pkgs-stable, username, ... }:
 let
   inherit (import ./vars.nix) dataDir secretsDir domain;
   gitHost = "git.${domain}";
@@ -63,8 +63,6 @@ let
     backupDir = forgejoBackupDir;
   };
 in {
-  imports = [ inputs.forgesync.nixosModules.default ];
-
   config = lib.mkIf config.my.isServer {
     services = {
       forgejo = {
