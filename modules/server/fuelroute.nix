@@ -1,7 +1,7 @@
 # ─── fuelroute (cheapest fuel stop, counting your time) ──────────────────
 # A web page for your phone: give it where you are and where you're going (or just
 # where you are) and it lists a handful of fuel stations along the way, in driving
-# order. You type in each one's current price (read them off Gaspy, 2.659 or 265.9), and
+# order. You type in each one's current price (read them off Gaspy in c/L, e.g. 265.9), and
 # it ranks them by what filling up really costs: the fuel itself, plus the time and
 # petrol the detour takes, using your own value of time. Prices are typed in by hand,
 # so there are no API keys. Stations and place names come from OpenStreetMap and routes

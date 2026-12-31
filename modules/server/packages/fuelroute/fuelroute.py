@@ -248,11 +248,17 @@ def osm_stations(poly, corridor_km, fuel):
     else:
         total = sum(haversine(a, b) for a, b in zip(poly, poly[1:]))
         area = ",".join(f"{la:.5f},{lo:.5f}" for la, lo in downsample(poly, max(1.0, total / 300)))
-    elements = overpass(f'[out:json][timeout:40];nwr["amenity"="fuel"](around:{int(corridor_km * 1000)},{area});'
+    r = int(corridor_km * 1000)
+    elements = overpass(f'[out:json][timeout:40];(nwr["amenity"="fuel"](around:{r},{area});'
+                        f'node["place"~"^(city|town|suburb|village|hamlet)$"](around:{r + 5000},{area}););'
                         "out center tags;")
+    places = [(float(e["lat"]), float(e["lon"]), e["tags"]["name"]) for e in elements
+              if (e.get("tags") or {}).get("place") and (e.get("tags") or {}).get("name") and e.get("lat") is not None]
     out = []
     for e in elements:
         t = e.get("tags") or {}
+        if t.get("amenity") != "fuel":
+            continue
         if t.get("access") in ("private", "no") or (fuel == "diesel" and t.get("fuel:diesel") == "no"):
             continue
         c = e.get("center") or e
@@ -261,10 +267,13 @@ def osm_stations(poly, corridor_km, fuel):
         brand = t.get("brand") or t.get("operator") or ""
         name = t.get("name") or brand or "Fuel station"
         street = " ".join(x for x in (t.get("addr:housenumber"), t.get("addr:street")) if x)
+        pt = (float(c["lat"]), float(c["lon"]))
+        near = min(((haversine(pt, (la, lo)), n) for la, lo, n in places), default=(None, ""))
+        locality = t.get("addr:suburb") or t.get("addr:city") or (near[1] if near[0] < 15 else "")
         s = {"id": f"{e['type'][0]}{e['id']}", "name": name,
              "brand": "" if name.lower().startswith(brand.lower()) else brand,
-             "where": ", ".join(x for x in (street, t.get("addr:suburb") or t.get("addr:city")) if x),
-             "lat": float(c["lat"]), "lng": float(c["lon"])}
+             "where": ", ".join(x for x in (street, locality) if x),
+             "lat": pt[0], "lng": pt[1]}
         if any(o["name"] == name and haversine((o["lat"], o["lng"]), (s["lat"], s["lng"])) < 0.05 for o in out):
             continue  # the same station mapped as both a point and an outline
         out.append(s)
@@ -291,7 +300,7 @@ def pick(cands, n, route_km, score):
 
 
 def parse_price(v):
-    """'2.659', '2,659' or '265.9' -> cents per litre. None when blank."""
+    """'265.9' (c/L, as Gaspy shows it) -> cents per litre; '2.659' ($/L) also works. None when blank."""
     if v is None or str(v).strip() == "":
         return None
     try:
@@ -513,8 +522,8 @@ $("go").onclick=async()=>{const out=$("out");
 function list(){const j=cur,now=Date.now();
  const rows=j.stations.map((r,i)=>{const sv=saved[r.id+"|"+j.fuel],fresh=sv&&(!j.maxage||(now-sv[1])/864e5<=j.maxage);
   const h=fresh?Math.round((now-sv[1])/36e5):0,note=fresh?` · saved ${h<48?h+" h":Math.round(h/24)+" d"} ago`:"";
-  return `<div class="card"><div class="t"><div><b>${esc((r.brand+" "+r.name).trim())}</b><div class="m">${esc(r.where||"")}${r.where?" · ":""}+${r.extra_min} min · +${r.extra_km} km · <a href="https://www.google.com/maps/search/?api=1&query=${r.lat},${r.lng}">map</a>${note}</div></div><input class="pr" data-i="${i}" inputmode="decimal" placeholder="$/L" value="${fresh?(sv[0]/100).toFixed(3):""}"></div></div>`}).join("");
- $("out").innerHTML=`<p class="m">${j.stations.length} of ${j.considered} stations near the route${j.round_trip?"":", in driving order"}. Type each price from Gaspy (2.659 or 265.9); leave blank to skip.</p>`+rows+'<button class="go" id="rk">Rank by total cost</button><div id="res"></div>';
+  return `<div class="card"><div class="t"><div><b>${esc((r.brand+" "+r.name).trim())}</b><div class="m">${esc(r.where||"")}${r.where?" · ":""}+${r.extra_min} min · +${r.extra_km} km · <a href="https://www.google.com/maps/search/?api=1&query=${r.lat},${r.lng}">map</a>${note}</div></div><input class="pr" data-i="${i}" inputmode="decimal" placeholder="c/L" value="${fresh?sv[0].toFixed(1):""}"></div></div>`}).join("");
+ $("out").innerHTML=`<p class="m">${j.stations.length} of ${j.considered} stations near the route${j.round_trip?"":", in driving order"}. Type each price from Gaspy in c/L (e.g. 265.9); leave blank to skip.</p>`+rows+'<button class="go" id="rk">Rank by total cost</button><div id="res"></div>';
  $("rk").onclick=rank}
 async function rank(){const j=cur,res=$("res"),now=Date.now(),st=[];
  document.querySelectorAll(".pr").forEach(el=>{const v=el.value.trim().replace(",",".");if(!v)return;
@@ -530,7 +539,7 @@ async function rank(){const j=cur,res=$("res"),now=Date.now(),st=[];
   res.innerHTML=`<p class="m">${j.litres.toFixed(0)} L · median of your prices ${k.median_price} c/L${j.reach_km!=null?` · range ~${j.reach_km} km`:""}</p>`+
   k.results.map((r,i)=>{
    const url=`https://www.google.com/maps/dir/?api=1&origin=${j.origin}&destination=${dest}&waypoints=${r.lat},${r.lng}&travelmode=driving`;
-   return `<div class="card${i?"":" best"}"><div class="t"><div><b>${esc((r.brand+" "+r.name).trim())}</b><div class="m">+${r.extra_min} min · +${r.extra_km} km · ${r.to_km} km away</div></div><div style="text-align:right"><div class="p">${r.price}</div><div class="m">c/L</div></div></div><div class="m">Total $${r.total.toFixed(2)} · saves $${r.saving.toFixed(2)} vs median</div><a class="nav" href="${url}">Navigate →</a></div>`}).join("")
+   return `<div class="card${i?"":" best"}"><div class="t"><div><b>${esc((r.brand+" "+r.name).trim())}</b><div class="m">${esc(r.where||"")}${r.where?" · ":""}+${r.extra_min} min · +${r.extra_km} km · ${r.to_km} km away</div></div><div style="text-align:right"><div class="p">${r.price}</div><div class="m">c/L</div></div></div><div class="m">Total $${r.total.toFixed(2)} · saves $${r.saving.toFixed(2)} vs median</div><a class="nav" href="${url}">Navigate →</a></div>`}).join("")
  }catch(e){res.innerHTML='<p class="err">Could not reach the server.</p>'}}
 </script></body></html>"""
 
@@ -628,7 +637,7 @@ def cli(argv):
     a = ap.parse_args(argv)
     f = find_stations({k: v for k, v in vars(a).items() if v is not None})
     print(f"\n{len(f['stations'])} of {f['considered']} stations near the route. Enter the {a.fuel} price from "
-          "Gaspy for each (2.659 or 265.9), blank to skip.\n")
+          "Gaspy in c/L for each (e.g. 265.9), blank to skip.\n")
     stations = []
     for s in f["stations"]:
         label = f"{s['brand']} {s['name']}".strip()
