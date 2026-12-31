@@ -284,7 +284,8 @@
     "forgesync": {
       "inputs": {
         "nixpkgs": [
-          "nixpkgs-unstable"
+          "server-config",
+          "nixpkgs"
         ],
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
@@ -982,14 +983,17 @@
     "pyproject-build-systems": {
       "inputs": {
         "nixpkgs": [
+          "server-config",
           "forgesync",
           "nixpkgs"
         ],
         "pyproject-nix": [
+          "server-config",
           "forgesync",
           "pyproject-nix"
         ],
         "uv2nix": [
+          "server-config",
           "forgesync",
           "uv2nix"
         ]
@@ -1011,6 +1015,7 @@
     "pyproject-nix": {
       "inputs": {
         "nixpkgs": [
+          "server-config",
           "forgesync",
           "nixpkgs"
         ]
@@ -1034,7 +1039,6 @@
         "catppuccin": "catppuccin",
         "chaotic": "chaotic",
         "erosanix": "erosanix",
-        "forgesync": "forgesync",
         "grub2-themes": "grub2-themes",
         "home-manager": "home-manager_2",
         "hyprgrass": "hyprgrass",
@@ -1044,9 +1048,31 @@
         "nixpkgs-stable": "nixpkgs-stable",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "nur": "nur",
+        "server-config": "server-config",
         "split-monitor-workspaces": "split-monitor-workspaces",
         "stylix": "stylix",
         "waybar-git": "waybar-git"
+      }
+    },
+    "server-config": {
+      "inputs": {
+        "forgesync": "forgesync",
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798706252,
+        "narHash": "sha256-TaL8DOLxpZ/rRtvE7/J9IHtm9iFoIfBQNefiRQIYfik=",
+        "owner": "sonicpanther101",
+        "repo": "nixos-server",
+        "rev": "af86019b8adfca31c3ed9f1e87695469fb093e7d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sonicpanther101",
+        "repo": "nixos-server",
+        "type": "github"
       }
     },
     "split-monitor-workspaces": {
@@ -1202,10 +1228,12 @@
     "uv2nix": {
       "inputs": {
         "nixpkgs": [
+          "server-config",
           "forgesync",
           "nixpkgs"
         ],
         "pyproject-nix": [
+          "server-config",
           "forgesync",
           "pyproject-nix"
         ]

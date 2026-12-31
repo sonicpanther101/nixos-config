@@ -52,9 +52,10 @@
 
     grub2-themes.url = "github:vinceliuice/grub2-themes";
 
-    # Mirrors Forgejo repos to GitHub (used by the server, see STEP 13 in modules/server/forgejo.nix)
-    forgesync = {
-      url = "github:lukaswrz/forgesync";
+    # The server's services, from the nixos-server repo (GitHub mirror of the copy on
+    # git.adambeattie.dev, so the server can rebuild while Forgejo is down)
+    server-config = {
+      url = "github:sonicpanther101/nixos-server";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
   };
@@ -136,7 +137,7 @@
         inherit system;
         modules = [
           ./hosts/server
-          ./modules/server
+          inputs.server-config.nixosModules.default
           inputs.grub2-themes.nixosModules.default
           inputs.stylix.nixosModules.stylix
           inputs.nix-index-database.nixosModules.default

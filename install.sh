@@ -576,7 +576,7 @@ if $isNewHost && ! grep -q "\./hosts/${HOST}\$" flake.nix; then
 
     serverModule=""
     if $isServer; then
-        serverModule=$'\n          ./modules/server'
+        serverModule=$'\n          inputs.server-config.nixosModules.default'
     fi
 
     hostBlock=$(mktemp)
@@ -791,13 +791,14 @@ elif [[ " ${REDO_STEPS[*]} " == *" sleep "* ]]; then
 fi
 
 echo -e "${INFO}Setting up my-install script"
-git remote set-url origin "git@github.com:${githubUser}/nixos-config.git"
+git remote set-url origin "https://git.adambeattie.dev/adam/nixos-config.git"
 mkdir -p ~/.ssh
 if [ ! -f ~/.ssh/id_ed25519 ]; then
     ssh-keygen -t ed25519 -C "${gitemail}" -f ~/.ssh/id_ed25519
 fi
 key=$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub)
 echo -e "${INFO}Copy this key:\n${key}\nThen add the public key to GitHub: Account Settings → SSH and GPG keys → New SSH key"
+echo -e "${INFO}To push, git asks for a login once: use your git.adambeattie.dev username and an access token"
 
 remove_temp_swap
 mark_done finished
