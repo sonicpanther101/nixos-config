@@ -3,12 +3,14 @@
 Help()
 {
     echo
-    echo "Syntax: scriptTemplate -[n|a|c|s|m|g|t|u|p|l|b|r|U|i|h]"
+    echo "Syntax: scriptTemplate -[n|a|c|s|S|m|g|t|u|p|l|b|r|U|i|h]"
     echo "options:"
     echo "n     Don't check for changes"
     echo "a     Restart ags"
     echo "c     Fix corrupted db"
     echo "s     Skip install, just commit and push"
+    echo "S     Server rebuild: commit and push ~/nixos-server, update server-config, rebuild"
+    echo "      (-S -g builds ~/nixos-server as it is, -S -s only commits and pushes it)"
     echo "m     Git Commit Message"
     echo "g     Don't git commit"
     echo "t     Show error trace"
@@ -36,6 +38,10 @@ boot_mode=false
 remote_build=false
 build_user=""
 build_ip=""
+server_mode=false
+server_dir="$HOME/nixos-server"
+server_mirror="https://github.com/sonicpanther101/nixos-server"
+override_args=()
 
 # Default build host (the PC) for each laptop. The local IP is stable on the
 # home network and isn't private. Hosts not listed here get prompted instead.
@@ -57,7 +63,7 @@ case ${host} in
         ;;
 esac
 
-while getopts "anhtcsgpulbrU:i:m:" option; do
+while getopts "anhtcsSgpulbrU:i:m:" option; do
     case $option in
         h)
             Help
@@ -70,6 +76,8 @@ while getopts "anhtcsgpulbrU:i:m:" option; do
             corrupted_db=true;;
         s)
             skip_install=true;;
+        S)
+            server_mode=true;;
         g)
             skip_git=true;;
         t)
@@ -225,7 +233,7 @@ install() {
     [[ $boot_mode == true ]] && nh_action="boot"
 
     local nh_cmd="nh os ${nh_action} -H ${host} ./"
-    local extra_args=()
+    local extra_args=("${override_args[@]}")
     local cpu_weight=""
     local mem_max=""
 
@@ -292,6 +300,84 @@ install() {
     fi
 }
 
+# Pushes a repo and shows git's error if that fails
+push_repo() {
+    local output
+    if ! output=$(git -C "$1" push -u origin main 2>&1); then
+        echo -e "${RED}✗ Push failed${NORMAL} in $1:"
+        print -r -- "$output"
+        echo "The commit is saved. Fix the problem, then run: git -C $1 push"
+        notify-send -e "Git push failed in $1" 2> /dev/null || true
+        return 1
+    fi
+    echo -e "${GREEN}✓ Pushed${NORMAL} $1 to ${BLUE}origin/main${NORMAL}"
+}
+
+generation_label() {
+    if [[ $boot_mode == true ]] && [[ $corrupted_db == false ]]; then
+        echo "Generation staged (nh os boot), pending reboot"
+    else
+        nixos-rebuild list-generations 2>/dev/null | grep True | awk '{print "Generation", $1}' || echo "Generation unknown"
+    fi
+}
+
+# nixos-config reads nixos-server from its GitHub mirror, so wait for the push to get there
+wait_for_mirror() {
+    local head=$(git -C "$server_dir" rev-parse HEAD)
+    echo "Waiting for the GitHub mirror..."
+    for attempt in {1..30}; do
+        [[ $(git ls-remote "$server_mirror" refs/heads/main | cut -f1) == "$head" ]] && return 0
+        sleep 2
+    done
+    echo -e "${RED}✗ GitHub does not have ${head:0:7} yet.${NORMAL} Check the repo's mirror settings on git.adambeattie.dev, then run my-install -S again."
+    return 1
+}
+
+server_rebuild() {
+    if [[ ! -d "$server_dir/.git" ]]; then
+        echo "${RED}No clone at ${server_dir}.${NORMAL} Run: git clone https://git.adambeattie.dev/adam/nixos-server.git ${server_dir}"
+        exit 1
+    fi
+
+    # -g: build the clone as it is, uncommitted changes included
+    if [[ $skip_git == true ]]; then
+        override_args=(--override-input server-config "path:${server_dir}")
+        [[ $skip_install == false ]] && install
+        return 0
+    fi
+
+    git -C "$server_dir" add -A
+    if ! git -C "$server_dir" diff --cached --quiet; then
+        [[ $no_check == false ]] && git -C "$server_dir" diff -U0 --cached
+        if [[ $message == "" ]]; then
+            echo "Please write a git commit message:"
+            vared -p "" message
+            if [[ $message == "" ]]; then
+                echo "No message provided, exiting."
+                exit 0
+            fi
+        fi
+        message="${message:0:1:u}${message:1}"
+        git -C "$server_dir" commit -qm "$message"
+    fi
+
+    # Pick up commits made on other devices
+    git -C "$server_dir" pull --rebase
+    push_repo "$server_dir" || exit 1
+
+    [[ $skip_install == true ]] && return 0
+
+    wait_for_mirror || exit 1
+    nix flake update server-config
+    install
+
+    # Only the lock file is committed here, other edits in nixos-config are left alone
+    if ! git diff --quiet HEAD -- flake.lock; then
+        git commit -qm "${message:-Updated server-config}. Rebuilt ${host}: $(generation_label)" -- flake.lock
+    fi
+    push_repo "$PWD" || exit 1
+}
+
 pushd "/home/${username}/nixos-config"  > /dev/null
 
 # 1. Check network FIRST (fail fast)
@@ -301,6 +387,12 @@ else
     echo "No network connection, exiting."
     popd > /dev/null
     exit 0
+fi
+
+if [[ $server_mode == true ]] && [[ $skip_install == false ]] && [[ $host != server ]]; then
+    echo "${RED}-S rebuilds the server, so run it there (or add -s to only commit and push).${NORMAL}"
+    popd > /dev/null
+    exit 1
 fi
 
 # 1b. Work out the remote build host now (prompts if needed), before touching git
@@ -321,6 +413,13 @@ else
         popd > /dev/null
         exit 0
     fi
+fi
+
+if [[ $server_mode == true ]]; then
+    server_rebuild
+    popd > /dev/null
+    notify-send -t 2000 -e "Server update finished" --icon=check-filled 2> /dev/null || true
+    exit 0
 fi
 
 # 3. Check for changes
@@ -374,11 +473,7 @@ if [[ $skip_install == false ]]; then
         fi
     fi
 
-    if [[ $boot_mode == true ]] && [[ $corrupted_db == false ]]; then
-        current="Generation staged (nh os boot), pending reboot"
-    else
-        current=$(nixos-rebuild list-generations 2>/dev/null | grep True | awk '{print "Generation", $1}') || current="Generation unknown"
-    fi
+    current=$(generation_label)
 else
     echo
     echo "Skipping install..."
@@ -396,14 +491,7 @@ if [[ $skip_git == false ]]; then
 
     echo -e "${GREEN}✓ Committed ${BLUE}${commit_hash}${NORMAL}: ${message}: ${current}"
 
-    push_output=$(git push -u origin main 2>&1)
-
-    if [[ $? -eq 0 ]]; then
-        echo -e "${GREEN}✓ Pushed${NORMAL} to ${BLUE}origin/main"
-    else
-        echo -e "${RED}✗ Push failed${NORMAL}"
-        exit 1
-    fi
+    push_repo "$PWD" || exit 1
 fi
 
 # 8. Optional AGS restart
