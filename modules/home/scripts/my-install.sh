@@ -42,6 +42,7 @@ server_mode=false
 server_dir="$HOME/nixos-server"
 server_mirror="https://github.com/sonicpanther101/nixos-server"
 override_args=()
+pulled_from=""   # commit we were on before an automatic pull
 
 # Default build host (the PC) for each laptop. The local IP is stable on the
 # home network and isn't private. Hosts not listed here get prompted instead.
@@ -408,8 +409,12 @@ if git status -uno 2>&1 | grep -q "Your branch is up to date with 'origin/main'.
 else
     if git status -uno 2>&1 | grep -q "Your branch is ahead of"; then
         echo "Git is ahead of origin, continuing..."
+    elif [[ -z $(git status --porcelain) ]] && git merge-base --is-ancestor HEAD origin/main; then
+        echo "Behind origin with no local changes, pulling..."
+        pulled_from=$(git rev-parse HEAD)
+        git pull --ff-only origin main
     else
-        echo "Not up to date, please pull, exiting."
+        echo "Not up to date and there are local changes or commits, please pull, exiting."
         popd > /dev/null
         exit 0
     fi
@@ -424,7 +429,7 @@ fi
 
 # 3. Check for changes
 git reset > /dev/null
-if [[ $no_check == false ]] && [[ $skip_git == false ]] && [[ $skip_install == false ]] && git diff --quiet '*'; then
+if [[ $no_check == false ]] && [[ $skip_git == false ]] && [[ $skip_install == false ]] && [[ -z $pulled_from ]] && git diff --quiet '*'; then
     echo "No changes detected, exiting."
     popd > /dev/null
     exit 0
@@ -432,6 +437,11 @@ fi
 
 # 4. Stage changes BEFORE building
 git add .
+
+# A pull with nothing of our own on top: build it, there is nothing to commit
+if [[ -n $pulled_from ]] && git diff --cached --quiet; then
+    skip_git=true
+fi
 
 echo # to account for no check
 if [[ $no_check == false ]]; then
@@ -454,7 +464,7 @@ changes=$(git diff --cached --name-only | tr '\n' ' ')  # Use --cached to see st
 
 # Did anything under the hyprland module change? (checked now, while the diff is still staged)
 hypr_changed=false
-if [[ -n $(git diff --cached --name-only -- modules/home/hyprland) ]]; then
+if [[ -n $(git diff --cached --name-only ${pulled_from:-HEAD} -- modules/home/hyprland) ]]; then
     hypr_changed=true
 fi
 

@@ -6,6 +6,7 @@
     isHighPower = lib.mkOption { type = lib.types.bool; default = false; description = "Whether this machine has high CPU/GPU resources."; };
     isDualBoot  = lib.mkOption { type = lib.types.bool; default = false; description = "Whether this machine has other operating systems."; };
     isServer    = lib.mkOption { type = lib.types.bool; default = false; description = "Whether this machine is an always-on server: it never auto-suspends and does not auto-launch desktop apps on login."; };
+    logNetwork  = lib.mkOption { type = lib.types.bool; default = false; description = "Whether to log network usage and congestion (see modules/core/netlog, command `netlog`)."; };
 
     wakeOnLanInterface = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

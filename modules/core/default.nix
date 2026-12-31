@@ -13,6 +13,7 @@
     ./wayland.nix
     ./nix-ld.nix
     ./vm
+    ./netlog
     
     # ─── Remote builds ───────────────────────────────────────────────────────
     # To make a machine act as a BUILD SERVER:

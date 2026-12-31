@@ -9,4 +9,5 @@
   my.isDualBoot  = false;
   my.isServer    = true;
   my.wakeOnLanInterface = "enp0s31f6";
+  my.logNetwork = true;
 }

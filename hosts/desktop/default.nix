@@ -8,4 +8,5 @@
   my.isHighPower = true;
   my.isDualBoot  = false;
   my.wakeOnLanInterface = "enp6s0";
+  my.logNetwork = true;
 }
