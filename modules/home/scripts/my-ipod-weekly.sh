@@ -98,6 +98,19 @@ echo
 (( aborted )) || ok_files+=("${cur_files[@]}")
 (( aborted )) && echo "  Some albums were not copied; the rest are on the iPod."
 
+# ---------- Play-time summary ----------
+if (( ${#ok_files[@]} )) && command -v ffprobe >/dev/null 2>&1; then
+    total_secs=0
+    for t in "${ok_files[@]}"; do
+        d=$(ffprobe -v quiet -show_entries format=duration -of csv=p=0 -- "$SRC/$t" 2>/dev/null)
+        [[ -n $d ]] && total_secs=$(( total_secs + $(printf '%.0f' "$d") ))
+    done
+    printf '  Total play time on the iPod: %dh %02dm  (%d tracks)\n' \
+        $(( total_secs / 3600 )) $(( (total_secs % 3600) / 60 )) "${#ok_files[@]}"
+elif (( ${#ok_files[@]} )); then
+    echo "  (install ffmpeg so the total play time can be shown)"
+fi
+
 # ---------- 3. Rebuild the iPod database ----------
 stage 3 "Rebuilding iPod database"
 cd "$IPOD" || exit 1
