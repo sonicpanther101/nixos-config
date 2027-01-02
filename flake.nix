@@ -3,7 +3,7 @@
 
   inputs = {
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
-    nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     nur = {
       url = "github:nix-community/NUR";
@@ -16,12 +16,12 @@
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
 
     stylix = {
-      url = "github:danth/stylix/release-26.05";
+      url = "github:danth/stylix/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
 
@@ -80,7 +80,7 @@
         allowUnfree = true;
 
         permittedInsecurePackages = [
-          "ventoy-gtk3-1.1.12"
+          "ventoy-gtk3-1.1.18"
           "qtwebengine-5.15.19"
         ];
       };

@@ -1,18 +1,4 @@
 { pkgs-stable, username, lib, ... } : {
-
-  options.services = {
-    kmscon.config = lib.mkOption {
-      type = lib.types.anything;
-      default = { };
-      description = "Unused compatibility stub for Stylix's regreet target.";
-    };
-    displayManager.regreet = lib.mkOption {
-      type = lib.types.anything;
-      default = { };
-      description = "Unused compatibility stub for Stylix's regreet target.";
-    };
-  };
-
   config.stylix = {
     enable = true;
 
