@@ -1062,11 +1062,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798805198,
-        "narHash": "sha256-/hrIHM2uQUBLibRrS1ULEVxeTE4CgY988XrAPxABIls=",
+        "lastModified": 1798853215,
+        "narHash": "sha256-d7s5Xrdhote03YfBFpPO+hhrv52QYwtMqrHfJAxq968=",
         "owner": "sonicpanther101",
         "repo": "nixos-server",
-        "rev": "768b88e4500e5a1ded96ea706a06c23ee15cdc48",
+        "rev": "680f5c9279322d065f9d7ef7d5b59cef4c68169f",
         "type": "github"
       },
       "original": {
