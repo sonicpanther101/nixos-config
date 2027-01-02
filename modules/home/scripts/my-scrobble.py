@@ -298,10 +298,6 @@ def submit(batch, auth):
 
 
 def cmd_flush(args):
-    auth = load_auth()
-    if auth is None:
-        log("my-scrobble: not logged in. Run `my-scrobble login` first.")
-        return 1
     now = int(time.time())
     sent = dropped = 0
     with locked():
@@ -311,6 +307,10 @@ def cmd_flush(args):
             if not args.quiet:
                 log("Nothing due yet.")
             return 0
+        auth = load_auth()
+        if auth is None:
+            log("my-scrobble: not logged in. Run `my-scrobble login` first.")
+            return 1
         due_ids = {id(e) for e in due}
         waiting = [e for e in queue if id(e) not in due_ids]
         stale = [e for e in due if e["ts"] < now - MAX_AGE]     # Last.fm would refuse these
